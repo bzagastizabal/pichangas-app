@@ -33,7 +33,10 @@ import {
   anunciarVoz,
   audioDesbloqueado,
   cargarPaqueteVoz,
+  calentarVoz,
   desbloquearAudio,
+  reanudarAudio,
+  silenciarTodo,
   listarVocesEs,
   nombreVozActiva,
   precargarEfectos,
@@ -395,6 +398,65 @@ function DockCronometro({
   );
 }
 
+// Cartel mientras el sonido está activado pero el navegador todavía no
+// habilitó el audio. `pointer-events-none` para no comerse justo el toque que
+// lo habilita.
+function AvisoAudio({ visible }: { visible: boolean }) {
+  if (!visible) return null;
+  return (
+    <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex justify-center p-3">
+      <span className="animate-pulse rounded-full bg-amber-500/25 px-4 py-2 text-xs font-bold text-amber-100 ring-1 ring-amber-400/60 sm:text-sm">
+        🔊 Toca la pantalla para habilitar el audio
+      </span>
+    </div>
+  );
+}
+
+// Estado del sonido en un solo botón, usado por los tres layouts.
+//   🔊 verde  = suena.
+//   🔊 ámbar pulsante = está activado pero el navegador espera un toque en la
+//                       pantalla para habilitar el audio (política de autoplay).
+//   🔇 gris   = silenciado a mano.
+function BotonSonido({
+  sonidoOn,
+  listo,
+  onToggle,
+  tam = 'normal',
+}: {
+  sonidoOn: boolean;
+  listo: boolean;
+  onToggle: () => void;
+  tam?: 'normal' | 'grande';
+}) {
+  const esperando = sonidoOn && !listo;
+  const medida = tam === 'grande' ? 'h-9 w-9 sm:h-10 sm:w-10' : 'h-9 w-9';
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-label={sonidoOn ? 'Silenciar sonido' : 'Activar sonido'}
+      title={
+        esperando
+          ? 'Toca la pantalla para habilitar el audio'
+          : sonidoOn
+            ? 'Silenciar'
+            : 'Activar sonido / voz'
+      }
+      className={`inline-flex ${medida} items-center justify-center rounded-full ring-1 transition ${
+        esperando
+          ? 'bg-amber-500/25 ring-amber-400/60 text-amber-100 animate-pulse'
+          : sonidoOn
+            ? 'bg-green-500/15 ring-green-400/40 text-green-300 hover:bg-green-500/25'
+            : 'bg-white/5 ring-white/15 text-zinc-400 hover:bg-white/10 hover:text-white'
+      }`}
+    >
+      <span className={tam === 'grande' ? 'text-base sm:text-lg' : 'text-base'}>
+        {sonidoOn ? '🔊' : '🔇'}
+      </span>
+    </button>
+  );
+}
+
 function BotonDock({
   children,
   tono = 'neutro',
@@ -660,7 +722,12 @@ export function VisorMarcador({
   const [m, setM] = useState<Marcador>(inicial);
   const [relojMs, setRelojMs] = useState(inicial.reloj_restante_ms);
   const [shotMs, setShotMs] = useState(inicial.shot_restante_ms);
-  const [sonidoOn, setSonidoOn] = useState(false);
+  // Sonido ENCENDIDO por defecto: el visor casi siempre es el equipo que
+  // proyecta, y tener que acordarse de tocar 🔇 → 🔊 dejaba el cronómetro mudo
+  // sin que nadie entendiera por qué. `sonidoOn` es la INTENCIÓN; `audioListo`
+  // dice si el navegador ya permitió reproducir (exige un gesto del usuario).
+  const [sonidoOn, setSonidoOn] = useState(true);
+  const [audioListo, setAudioListo] = useState(false);
   // Operador = link con clave y sin sesión de admin.
   const modoOperador = !puedeControlar && Boolean(claveOperador);
   const conDock = puedeControlar || modoOperador;
@@ -687,17 +754,50 @@ export function VisorMarcador({
 
   async function alternarSonido() {
     if (sonidoOn) {
+      // Silencio inmediato: corta también el aviso o el efecto en curso, que
+      // antes seguía sonando después de tocar 🔇.
+      silenciarTodo();
       setSonidoOn(false);
       return;
     }
     const ok = await desbloquearAudio();
+    setAudioListo(ok);
+    reanudarAudio();
     // Warm-up de SpeechSynthesis dentro del gesture del usuario. Sin esto,
     // algunos navegadores (iOS Safari) bloquean el primer speak posterior.
     if (ok && m.es_cronometro && typeof window !== 'undefined' && 'speechSynthesis' in window) {
       anunciarVoz('Cronómetro listo', { volumen: 0.6, rate: 1.05 });
     }
-    setSonidoOn(ok);
+    // La intención queda en ON aunque el desbloqueo falle: el botón pasa a
+    // ámbar pidiendo un toque en la pantalla en vez de volver a 🔇.
+    setSonidoOn(true);
   }
+
+  // Habilita el audio en cuanto el navegador lo permita: al montar (funciona
+  // si el dispositivo ya interactuó con el sitio) y, si no, al PRIMER toque o
+  // tecla en cualquier parte de la pantalla — no hace falta acertarle al botón.
+  useEffect(() => {
+    if (!sonidoOn || audioListo) return;
+    let vivo = true;
+    const eventos = ['pointerdown', 'touchstart', 'keydown'] as const;
+    const quitar = () => eventos.forEach((e) => window.removeEventListener(e, porGesto));
+    async function intentar(conGesto: boolean) {
+      if (conGesto) calentarVoz();
+      const ok = await desbloquearAudio();
+      if (!vivo || !ok) return;
+      setAudioListo(true);
+      quitar();
+    }
+    function porGesto() {
+      void intentar(true);
+    }
+    void intentar(false);
+    eventos.forEach((e) => window.addEventListener(e, porGesto, { passive: true }));
+    return () => {
+      vivo = false;
+      quitar();
+    };
+  }, [sonidoOn, audioListo]);
 
   // Realtime: refleja cambios externos del control.
   // - postgres_changes: fuente de verdad (~200-400 ms desde click → visor).
@@ -966,9 +1066,15 @@ export function VisorMarcador({
         }}
       >
         <MarcaAgua ancho="min(72vmin, 80vmax)" />
+        <AvisoAudio visible={sonidoOn && !audioListo} />
 
-        {/* Botones flotantes */}
-        <div className="absolute right-3 top-3 z-40 flex items-center gap-2 opacity-40 hover:opacity-100 focus-within:opacity-100 transition">
+        {/* Botones flotantes — opacos mientras falte habilitar el audio, para
+            que el 🔊 ámbar no se pierda al 40% en la esquina. */}
+        <div
+          className={`absolute right-3 top-3 z-40 flex items-center gap-2 transition hover:opacity-100 focus-within:opacity-100 ${
+            sonidoOn && !audioListo ? 'opacity-100' : 'opacity-40'
+          }`}
+        >
           {conDock && (
             <button
               type="button"
@@ -984,26 +1090,18 @@ export function VisorMarcador({
               🎛 <span className="hidden sm:inline">Controles</span>
             </button>
           )}
-          {sonidoOn && <SelectorVoz />}
+          {sonidoOn && audioListo && <SelectorVoz />}
           <BotonPantalla
             estado={estadoPantalla}
             activo={pantallaOn}
             onToggle={() => setPantallaOn((v) => !v)}
             onReintentar={reintentarPantalla}
           />
-          <button
-            type="button"
-            onClick={alternarSonido}
-            aria-label={sonidoOn ? 'Silenciar sonido' : 'Activar sonido'}
-            className={`inline-flex h-9 w-9 items-center justify-center rounded-full ring-1 transition ${
-              sonidoOn
-                ? 'bg-green-500/15 ring-green-400/40 text-green-300'
-                : 'bg-white/5 ring-white/15 text-zinc-400'
-            }`}
-            title={sonidoOn ? 'Silenciar' : 'Activar sonido / voz'}
-          >
-            <span className="text-base">{sonidoOn ? '🔊' : '🔇'}</span>
-          </button>
+          <BotonSonido
+            sonidoOn={sonidoOn}
+            listo={audioListo}
+            onToggle={() => void alternarSonido()}
+          />
           <button
             type="button"
             onClick={pantallaCompleta}
@@ -1089,6 +1187,7 @@ export function VisorMarcador({
     >
       {/* Insignia CMT como marca de agua al centro */}
       <MarcaAgua />
+      <AvisoAudio visible={sonidoOn && !audioListo} />
 
       {/* Líneas de "cancha" decorativas */}
       <div
@@ -1098,26 +1197,22 @@ export function VisorMarcador({
 
       {/* Botones flotantes (siempre disponibles, también en mega): sonido + fullscreen. */}
       {modoMega && (
-        <div className="absolute right-3 top-3 z-20 flex items-center gap-2 opacity-30 hover:opacity-100 transition">
+        <div
+          className={`absolute right-3 top-3 z-20 flex items-center gap-2 transition hover:opacity-100 ${
+            sonidoOn && !audioListo ? 'opacity-100' : 'opacity-30'
+          }`}
+        >
           <BotonPantalla
             estado={estadoPantalla}
             activo={pantallaOn}
             onToggle={() => setPantallaOn((v) => !v)}
             onReintentar={reintentarPantalla}
           />
-          <button
-            type="button"
-            onClick={alternarSonido}
-            aria-label={sonidoOn ? 'Silenciar sonido' : 'Activar sonido'}
-            className={`inline-flex h-9 w-9 items-center justify-center rounded-full ring-1 transition ${
-              sonidoOn
-                ? 'bg-green-500/15 ring-green-400/40 text-green-300'
-                : 'bg-white/5 ring-white/15 text-zinc-400'
-            }`}
-            title={sonidoOn ? 'Silenciar' : 'Activar sonido'}
-          >
-            <span className="text-base">{sonidoOn ? '🔊' : '🔇'}</span>
-          </button>
+          <BotonSonido
+            sonidoOn={sonidoOn}
+            listo={audioListo}
+            onToggle={() => void alternarSonido()}
+          />
           <button
             type="button"
             onClick={pantallaCompleta}
@@ -1224,19 +1319,12 @@ export function VisorMarcador({
               tam="grande"
             />
 
-            <button
-              type="button"
-              onClick={alternarSonido}
-              aria-label={sonidoOn ? 'Silenciar sonido' : 'Activar sonido'}
-              className={`inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full ring-1 transition ${
-                sonidoOn
-                  ? 'bg-green-500/15 ring-green-400/40 text-green-300 hover:bg-green-500/25'
-                  : 'bg-white/5 ring-white/15 text-zinc-400 hover:bg-white/10 hover:text-white'
-              }`}
-              title={sonidoOn ? 'Silenciar (sonido activado)' : 'Activar sonido del marcador'}
-            >
-              <span className="text-base sm:text-lg">{sonidoOn ? '🔊' : '🔇'}</span>
-            </button>
+            <BotonSonido
+              sonidoOn={sonidoOn}
+              listo={audioListo}
+              onToggle={() => void alternarSonido()}
+              tam="grande"
+            />
 
             <button
               type="button"

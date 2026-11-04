@@ -30,11 +30,65 @@ export async function desbloquearAudio(): Promise<boolean> {
     }
   }
   unlocked = c.state === 'running';
+  if (unlocked) {
+    salida(c);
+    rampa(1);
+  }
   return unlocked;
 }
 
 export function audioDesbloqueado(): boolean {
   return unlocked && ctx?.state === 'running';
+}
+
+// Salida maestra: TODO pasa por este gain. Sirve para que `silenciarTodo()`
+// corte lo que YA está sonando — un aviso del personaje dura 2-3 s y antes
+// seguía hablando después de tocar 🔇, que es justo lo que confundía.
+let maestro: GainNode | null = null;
+
+function salida(c: AudioContext): AudioNode {
+  if (!maestro || maestro.context !== c) {
+    maestro = c.createGain();
+    maestro.gain.value = 1;
+    maestro.connect(c.destination);
+  }
+  return maestro;
+}
+
+function rampa(destino: number): void {
+  if (!maestro) return;
+  const t = maestro.context.currentTime;
+  maestro.gain.cancelScheduledValues(t);
+  maestro.gain.setValueAtTime(maestro.gain.value, t);
+  maestro.gain.linearRampToValueAtTime(destino, t + (destino === 0 ? 0.08 : 0.04));
+}
+
+// Silencio inmediato: corta la voz sintetizada en curso, baja la salida y
+// detiene el último efecto. Lo llama el botón 🔇 del visor.
+export function silenciarTodo(): void {
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    window.speechSynthesis.cancel();
+  }
+  rampa(0);
+  try {
+    ultimoEfecto?.stop();
+  } catch {
+    // Ya terminó.
+  }
+}
+
+export function reanudarAudio(): void {
+  rampa(1);
+}
+
+// Warm-up de SpeechSynthesis DENTRO del gesto del usuario, sin que se oiga
+// nada. iOS Safari ignora el primer speak() que no nace de un gesto, así que
+// gastamos una utterance muda en el primer toque de la pantalla.
+export function calentarVoz(): void {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  const u = new SpeechSynthesisUtterance(' ');
+  u.volume = 0;
+  window.speechSynthesis.speak(u);
 }
 
 // Beep corto y agudo (~120ms). Usado para los últimos 5s del shot y para la
@@ -52,7 +106,7 @@ export function tocarBeep(volumen = 0.25, frecuencia = 1000): void {
   gain.gain.linearRampToValueAtTime(volumen, t + 0.005);
   gain.gain.setValueAtTime(volumen, t + 0.1);
   gain.gain.linearRampToValueAtTime(0, t + 0.13);
-  osc.connect(gain).connect(c.destination);
+  osc.connect(gain).connect(salida(c));
   osc.start(t);
   osc.stop(t + 0.15);
 }
@@ -292,7 +346,7 @@ export function tocarBocina(corta = false, tipo: BocinaTipo = 'ncaa', volumen = 
   master.gain.linearRampToValueAtTime(volumen, t + 0.03);
   master.gain.setValueAtTime(volumen, t + duracion);
   master.gain.exponentialRampToValueAtTime(0.0001, t + duracion + r.release);
-  master.connect(c.destination);
+  master.connect(salida(c));
 
   const lp = c.createBiquadFilter();
   lp.type = 'lowpass';
@@ -353,7 +407,7 @@ export function tocarBocina(corta = false, tipo: BocinaTipo = 'ncaa', volumen = 
     noiseFilter.Q.value = r.aireQ;
     const noiseGain = c.createGain();
     noiseGain.gain.value = volumen * r.aireNivel;
-    noiseSrc.connect(noiseFilter).connect(noiseGain).connect(c.destination);
+    noiseSrc.connect(noiseFilter).connect(noiseGain).connect(salida(c));
     noiseSrc.start(t);
   }
 }
@@ -415,7 +469,7 @@ export function reproducirClip(
   const veces = Math.max(1, Math.min(3, Math.round(opciones?.veces ?? 1)));
   const gain = c.createGain();
   gain.gain.value = opciones?.volumen ?? 1;
-  gain.connect(c.destination);
+  gain.connect(salida(c));
   let t = c.currentTime;
   for (let i = 0; i < veces; i++) {
     const src = c.createBufferSource();
@@ -471,7 +525,7 @@ export async function reproducirEfecto(url: string, volumen = 0.9): Promise<bool
   }
   const gain = c.createGain();
   gain.gain.value = volumen;
-  gain.connect(c.destination);
+  gain.connect(salida(c));
   const src = c.createBufferSource();
   src.buffer = buf;
   src.connect(gain);

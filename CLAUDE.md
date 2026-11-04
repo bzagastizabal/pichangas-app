@@ -269,6 +269,23 @@ decide si la pichanga se realiza o se cancela.)
     muestra qué cubre el pack elegido (`coberturaPack`/`textoCobertura` en
     lib/voces) y avisa en ámbar si el pack tiene la cuenta grabada pero está en
     "No". `usePaquetesVoz()` comparte la carga de packs + claves entre ambos forms.
+  - **Sonido ENCENDIDO por defecto en el visor**: antes `sonidoOn` arrancaba en
+    false y había que acordarse de tocar 🔇 → 🔊 en el equipo que proyecta, así que
+    el cronómetro se quedaba mudo sin que nadie entendiera por qué. Ahora `sonidoOn`
+    es la INTENCIÓN (true por defecto) y `audioListo` dice si el navegador ya
+    permitió reproducir: se intenta desbloquear al montar y, si la política de
+    autoplay lo impide, al PRIMER toque o tecla en cualquier parte de la pantalla
+    (no hay que acertarle al botón). Mientras falte ese gesto sale el cartel
+    `<AvisoAudio/>` ("Toca la pantalla para habilitar el audio"), el botón pasa a
+    🔊 ámbar pulsante y los controles flotantes van a opacidad 100. `calentarVoz()`
+    gasta una utterance muda dentro del gesto porque iOS Safari ignora el primer
+    speak() que no nace de uno. Los tres layouts comparten `<BotonSonido/>`.
+  - **🔇 ahora silencia de verdad**: todo el audio pasa por un gain maestro
+    (`salida()` en audio-marcador) y `silenciarTodo()` lo baja en 80 ms, cancela la
+    voz sintetizada en curso y corta el último efecto. Antes apagar el sonido solo
+    bajaba el flag y el aviso del personaje (2-3 s) seguía hablando.
+    `desbloquearAudio()` devuelve el gain a 1, así que un "🔈 Probar" después de
+    silenciar vuelve a oírse.
   - Pendiente: integraciones de proyección al TV (QR del visor en el control, modo overlay
     transparente para OBS, manifest PWA para Android TV).
 
