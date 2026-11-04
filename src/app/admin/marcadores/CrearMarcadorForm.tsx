@@ -9,8 +9,11 @@ import {
   AVISOS_CATALOGO,
   AVISOS_DEFAULT,
   BEEP_OPCIONES,
+  CUENTA_OPCIONES,
   etiquetaSeg,
 } from '@/lib/cronometro-avisos';
+import { coberturaPack, textoCobertura } from '@/lib/voces';
+import { usePaquetesVoz } from '@/components/usePaquetesVoz';
 
 const input = 'border border-borde p-2 w-full rounded bg-campo text-texto';
 const label = 'block text-xs text-tenue mb-1';
@@ -26,6 +29,13 @@ export function CrearMarcadorForm() {
   // Avisos del cronómetro (SQL 36) — se guardan al crear y se pueden cambiar
   // después desde el control o desde el propio visor.
   const [avisos, setAvisos] = useState<number[]>(AVISOS_DEFAULT);
+  // Cuenta hablada y pack de voz al CREAR: antes se insertaba 0 y sin pack, así
+  // que el cronómetro nacía sin la cuenta final aunque el pack la tuviera
+  // grabada, y había que acordarse de entrar al panel de avisos.
+  const [cuenta, setCuenta] = useState<number>(9);
+  const [paquete, setPaquete] = useState<string>('');
+  const { paquetes, clavesDe } = usePaquetesVoz();
+  const cobertura = paquete ? coberturaPack(clavesDe(paquete)) : null;
   const modoMinimo = tipo === 'partido' && !conReloj && !conShot && !conPeriodo;
 
   return (
@@ -254,6 +264,50 @@ export function CrearMarcadorForm() {
                 </select>
               </div>
             </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className={label}>Cuenta regresiva hablada</label>
+                <select
+                  name="voz_cuenta_desde"
+                  value={cuenta}
+                  onChange={(e) => setCuenta(parseInt(e.target.value, 10))}
+                  className={input}
+                >
+                  {CUENTA_OPCIONES.map((n) => (
+                    <option key={n} value={n}>
+                      {n === 0 ? 'No contar' : `Últimos ${n} s`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className={label}>Voz de los avisos</label>
+                <select
+                  name="voz_paquete_id"
+                  value={paquete}
+                  onChange={(e) => setPaquete(e.target.value)}
+                  className={input}
+                >
+                  <option value="">Voz del sistema (sintetizada)</option>
+                  {paquetes.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      🎭 {p.nombre}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            {cobertura && (
+              <p className="text-xs text-tenue">
+                Este pack trae: {textoCobertura(cobertura)}.
+              </p>
+            )}
+            {cobertura?.cuenta.length && cuenta === 0 ? (
+              <p className="text-xs text-amber-300">
+                ⚠ El pack tiene la cuenta regresiva grabada y la dejaste en
+                &quot;No contar&quot;: no se va a oír.
+              </p>
+            ) : null}
             <p className="text-xs text-amber-300">
               La bocina larga suena al llegar a 0. Requiere que el visor active el
               sonido (🔇 → 🔊). Todo esto se puede cambiar después desde el control.

@@ -114,3 +114,46 @@ export type VozClip = {
   clave: string;
   path: string;
 };
+
+// Qué cubre un pack, a partir de las claves que tiene subidas. Sirve para
+// avisar en el UI antes de operar: el caso que nos mordió fue un pack con
+// c9…c1 listos y la "cuenta hablada" en No, así que el cronómetro llegaba a
+// cero sin contar.
+export type CoberturaPack = {
+  hitos: number[];   // segundos con clip de hito, de mayor a menor
+  cuenta: number[];  // segundos con clip de cuenta, de mayor a menor
+  inicio: boolean;
+  fin: boolean;
+};
+
+export function coberturaPack(claves: Iterable<string>): CoberturaPack {
+  const set = new Set(claves);
+  const nums = (re: RegExp) =>
+    [...set]
+      .map((c) => re.exec(c)?.[1])
+      .filter((n): n is string => Boolean(n))
+      .map(Number)
+      .filter(Number.isFinite)
+      .sort((a, b) => b - a);
+  return {
+    hitos: nums(/^h(\d+)$/),
+    cuenta: nums(/^c(\d+)$/),
+    inicio: set.has('inicio'),
+    fin: set.has('fin'),
+  };
+}
+
+export function textoCobertura(c: CoberturaPack): string {
+  const partes: string[] = [];
+  partes.push(
+    c.hitos.length
+      ? `hitos ${c.hitos.map((s) => (s >= 60 ? `${s / 60}min` : `${s}s`)).join('/')}`
+      : 'sin hitos',
+  );
+  if (c.cuenta.length) {
+    partes.push(`cuenta ${c.cuenta[0]}→${c.cuenta[c.cuenta.length - 1]}`);
+  }
+  if (c.inicio) partes.push('inicio');
+  partes.push(c.fin ? 'fin' : 'sin clip de fin (suena la bocina)');
+  return partes.join(' · ');
+}

@@ -25,6 +25,11 @@ export const AVISOS_CATALOGO = [600, 300, 180, 120, 60, 45, 30, 15, 10, 5];
 // Opciones del selector "empieza a sonar desde".
 export const BEEP_OPCIONES = [0, 5, 10, 15, 20, 30, 60];
 
+// Opciones del selector "cuenta hablada". 9 es el valor fino cuando hay pack
+// de voz: el hito de 10 s ya dice "faltan diez segundos", así que la cuenta
+// arranca en nueve y no repite el diez.
+export const CUENTA_OPCIONES = [0, 3, 5, 9, 10, 15, 20];
+
 // Etiqueta corta para chips/checkboxes: 10 min, 3 min, 45 s...
 export function etiquetaSeg(seg: number): string {
   if (seg <= 0) return 'off';

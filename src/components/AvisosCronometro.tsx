@@ -4,25 +4,21 @@
 // cuando llega un UPDATE por Realtime (otro operador pudo cambiarlo).
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
 import { actualizarAvisos } from '@/app/admin/marcadores/[id]/control/actions';
-import { createClient } from '@/lib/supabase/client';
 import { anunciarVoz, desbloquearAudio, tocarBeep } from '@/lib/audio-marcador';
+import { coberturaPack, textoCobertura } from '@/lib/voces';
+import { usePaquetesVoz } from '@/components/usePaquetesVoz';
 import {
   AVISOS_CATALOGO,
   BEEP_OPCIONES,
+  CUENTA_OPCIONES,
   configAvisos,
   etiquetaSeg,
   textoAviso,
 } from '@/lib/cronometro-avisos';
 import type { Marcador } from '@/lib/types';
-
-// 9 es útil con packs de voz: el aviso de 10 s ya dice "faltan diez segundos",
-// así que la cuenta hablada arranca en nueve y no se repite el diez.
-const CUENTA_OPCIONES = [0, 3, 5, 9, 10, 15, 20];
-
-type PaqueteMin = { id: string; nombre: string };
 
 export function AvisosCronometro({ m }: { m: Marcador }) {
   const cfg = configAvisos(m);
@@ -33,15 +29,12 @@ export function AvisosCronometro({ m }: { m: Marcador }) {
 
   // Packs de voz disponibles (SQL 37). Lectura pública por RLS, así que el
   // selector funciona igual desde el visor que desde el panel de control.
-  const [paquetes, setPaquetes] = useState<PaqueteMin[]>([]);
+  const { paquetes, clavesDe } = usePaquetesVoz();
   const [paquete, setPaquete] = useState<string>(m.voz_paquete_id ?? '');
-  useEffect(() => {
-    createClient()
-      .from('voces_paquetes')
-      .select('id, nombre')
-      .order('nombre')
-      .then(({ data }) => setPaquetes((data as PaqueteMin[] | null) ?? []));
-  }, []);
+  const cobertura = paquete ? coberturaPack(clavesDe(paquete)) : null;
+  // El pack tiene los clips de la cuenta pero está desactivada: el caso que
+  // dejó un cronómetro llegando a cero en silencio.
+  const cuentaDesaprovechada = Boolean(cobertura?.cuenta.length) && cuenta === 0;
 
   // Re-sincroniza solo si CAMBIÓ la config (clave serializada), ajustando el
   // estado durante el render como recomienda React. Sin la clave, cualquier
@@ -179,7 +172,9 @@ export function AvisosCronometro({ m }: { m: Marcador }) {
       </div>
       <p className="text-[0.7rem] text-tenue">
         El beep suena una vez por segundo desde ese valor hasta 1 (los últimos 5
-        más agudos). La bocina larga suena al llegar a 0.
+        más agudos). La bocina larga suena al llegar a 0. La{' '}
+        <b>cuenta hablada</b> es la que dice &quot;nueve, ocho, siete…&quot;: con
+        &quot;No&quot; el cronómetro llega a cero sin contar.
       </p>
 
       <div>
@@ -200,11 +195,23 @@ export function AvisosCronometro({ m }: { m: Marcador }) {
           ))}
         </select>
         <p className="text-[0.7rem] text-tenue mt-1">
-          Los avisos sin audio en el pack caen a la voz del sistema.{' '}
+          {cobertura
+            ? `Este pack trae: ${textoCobertura(cobertura)}.`
+            : 'Los avisos sin audio en el pack caen a la voz del sistema.'}{' '}
           <Link href="/admin/voces" className="text-orange-400 hover:underline">
             Gestionar packs
           </Link>
         </p>
+        {cuentaDesaprovechada && (
+          <p className="text-[0.7rem] text-amber-300 mt-1">
+            ⚠ El pack tiene la cuenta regresiva grabada ({cobertura?.cuenta[0]}→
+            {cobertura?.cuenta[cobertura.cuenta.length - 1]}) pero
+            &quot;Cuenta hablada&quot; está en <b>No</b>: no se va a oír. Ponla en
+            {' '}
+            {cobertura?.cuenta[0] === 10 ? '«Últimos 10 s»' : '«Últimos 9 s»'} y
+            guarda.
+          </p>
+        )}
       </div>
 
       <button

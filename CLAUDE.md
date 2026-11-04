@@ -261,6 +261,14 @@ decide si la pichanga se realiza o se cancela.)
     lleva `select-text`: el visor usa `select-none` para que proyectar no
     seleccione el reloj, pero en móvil eso hereda a los `<input>` y el navegador
     no deja escribir dentro de un campo con `user-select:none`.
+  - **La cuenta hablada se configura al CREAR**: `crearMarcador` insertaba
+    `voz_cuenta_desde: 0` fijo y el form no ofrecía ni la cuenta ni el pack de voz,
+    así que un cronómetro nuevo llegaba a cero sin contar aunque el pack tuviera
+    c9…c1 grabados (pasó con `ecb8e0b932b9`). El form de alta ahora trae los dos
+    selectores (cuenta por defecto en 9 y pack opcional) y `<AvisosCronometro/>`
+    muestra qué cubre el pack elegido (`coberturaPack`/`textoCobertura` en
+    lib/voces) y avisa en ámbar si el pack tiene la cuenta grabada pero está en
+    "No". `usePaquetesVoz()` comparte la carga de packs + claves entre ambos forms.
   - Pendiente: integraciones de proyección al TV (QR del visor en el control, modo overlay
     transparente para OBS, manifest PWA para Android TV).
 

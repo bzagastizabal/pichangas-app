@@ -39,6 +39,16 @@ export async function crearMarcador(
       parseInt((formData.get('avisos_repetir') as string) || '2', 10) || 2));
     const beep_desde_seg = Math.min(60, Math.max(0,
       parseInt((formData.get('beep_desde_seg') as string) || '15', 10) || 0));
+    // Cuenta regresiva hablada de los últimos N segundos. Antes se insertaba
+    // 0 fijo y el form no la ofrecía: el cronómetro nacía mudo en la cuenta
+    // final aunque el pack de voz trajera los clips c9…c1.
+    const voz_cuenta_desde = Math.min(20, Math.max(0,
+      parseInt((formData.get('voz_cuenta_desde') as string) || '9', 10) || 0));
+    const paqueteRaw = ((formData.get('voz_paquete_id') as string) || '').trim();
+    const voz_paquete_id =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(paqueteRaw)
+        ? paqueteRaw
+        : null;
     baseInsert = {
       slug: nuevoSlug(),
       nombre_local: 'LOCAL',
@@ -55,7 +65,8 @@ export async function crearMarcador(
       avisos_seg,
       avisos_repetir,
       beep_desde_seg,
-      voz_cuenta_desde: 0,
+      voz_cuenta_desde,
+      voz_paquete_id,
       expira_en: new Date(Date.now() + horas * 3600 * 1000).toISOString(),
       creado_por: perfil.id,
     };
@@ -96,8 +107,9 @@ export async function crearMarcador(
   // grupo de columnas por vez, del más nuevo al más viejo, para no perder el
   // modo cronómetro solo porque falta la migración de los avisos.
   const REG_OPCIONALES =
-    /tiene_(reloj_periodo|shot_clock|periodo)|es_cronometro|titulo|avisos_(seg|repetir)|beep_desde_seg|voz_cuenta_desde/;
+    /tiene_(reloj_periodo|shot_clock|periodo)|es_cronometro|titulo|avisos_(seg|repetir)|beep_desde_seg|voz_cuenta_desde|voz_paquete_id/;
   const GRUPOS_OPCIONALES: string[][] = [
+    ['voz_paquete_id'],                                                     // SQL 37
     ['avisos_seg', 'avisos_repetir', 'beep_desde_seg', 'voz_cuenta_desde'], // SQL 36
     ['es_cronometro', 'titulo'],                                            // SQL 35 / 32
     ['tiene_reloj_periodo', 'tiene_shot_clock', 'tiene_periodo'],           // SQL 22 / 29
