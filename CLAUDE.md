@@ -286,6 +286,16 @@ decide si la pichanga se realiza o se cancela.)
     bajaba el flag y el aviso del personaje (2-3 s) seguía hablando.
     `desbloquearAudio()` devuelve el gain a 1, así que un "🔈 Probar" después de
     silenciar vuelve a oírse.
+  - **Un cronómetro se identifica por su `titulo`, no por los equipos**: el insert
+    del modo cronómetro pone `nombre_local='LOCAL'`/`nombre_visitante='VISITANTE'`
+    fijos, y `/admin/marcadores` los mostraba así a TODOS: dos cronómetros con
+    nombre guardado se veían idénticos en la lista. `nombreMarcador(m)` (lib/types,
+    con `minutosSegundos`) devuelve el titulo en modo cronómetro y "LOCAL vs
+    VISITANTE" en modo partido; la lista agrega chip de tipo (🕐/🏀), total y fecha
+    de creación, y lo usan también el mensaje de WhatsApp y el confirm de borrar.
+    Lo mismo en el preview del link: `generateMetadata` y el OG dinámico de
+    `/marcador/[slug]` traen una variante de cronómetro (título + tiempo total +
+    badge "CRONÓMETRO EN VIVO") en vez de "LOCAL 0 – 0 VISITANTE".
   - Pendiente: integraciones de proyección al TV (QR del visor en el control, modo overlay
     transparente para OBS, manifest PWA para Android TV).
 

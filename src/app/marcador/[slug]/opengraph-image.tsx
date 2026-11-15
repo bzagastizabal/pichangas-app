@@ -7,6 +7,7 @@ import { ImageResponse } from 'next/og';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { minutosSegundos, nombreMarcador } from '@/lib/types';
 
 export const runtime = 'nodejs';
 export const size = { width: 1200, height: 630 };
@@ -24,6 +25,10 @@ type Mini = {
   puntos_local: number;
   puntos_visitante: number;
   periodo: number;
+  // Modo cronometro: no hay equipos ni puntaje que mostrar, manda el titulo.
+  es_cronometro?: boolean | null;
+  titulo?: string | null;
+  duracion_periodo_seg: number;
 };
 
 export default async function Image({
@@ -35,7 +40,9 @@ export default async function Image({
   const admin = createAdminClient();
   const { data } = await admin
     .from('marcadores')
-    .select('nombre_local, nombre_visitante, puntos_local, puntos_visitante, periodo')
+    .select(
+      'nombre_local, nombre_visitante, puntos_local, puntos_visitante, periodo, es_cronometro, titulo, duracion_periodo_seg',
+    )
     .eq('slug', slug)
     .maybeSingle();
   const m = (data as Mini | null) ?? {
@@ -44,9 +51,12 @@ export default async function Image({
     puntos_local: 0,
     puntos_visitante: 0,
     periodo: 1,
+    duracion_periodo_seg: 600,
   };
   const logo = logoDataUri();
   const periodoEtiqueta = m.periodo <= 4 ? `Q${m.periodo}` : `OT${m.periodo - 4}`;
+  const esCrono = Boolean(m.es_cronometro);
+  const nombre = nombreMarcador(m);
 
   return new ImageResponse(
     (
@@ -128,122 +138,176 @@ export default async function Image({
                 borderRadius: 999,
               }}
             />
-            <div style={{ display: 'flex' }}>Marcador en vivo</div>
+            <div style={{ display: 'flex' }}>
+              {esCrono ? 'Cronómetro en vivo' : 'Marcador en vivo'}
+            </div>
           </div>
         </div>
 
-        {/* CUERPO */}
-        <div
-          style={{
-            flex: 1,
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 8,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 60 }}>
-            {/* LOCAL */}
+        {/* CUERPO — el cronometro no tiene equipos ni puntaje */}
+        {esCrono ? (
+          <div
+            style={{
+              flex: 1,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 10,
+            }}
+          >
             <div
               style={{
                 display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
+                fontSize: 44,
+                color: '#fdba74',
+                textTransform: 'uppercase',
+                letterSpacing: 6,
+                fontWeight: 800,
+                maxWidth: 1000,
+                textAlign: 'center',
+                overflow: 'hidden',
               }}
             >
-              <div
-                style={{
-                  display: 'flex',
-                  fontSize: 36,
-                  color: '#fdba74',
-                  textTransform: 'uppercase',
-                  letterSpacing: 6,
-                  fontWeight: 800,
-                  maxWidth: 460,
-                  textAlign: 'center',
-                  overflow: 'hidden',
-                }}
-              >
-                {m.nombre_local}
-              </div>
-              <div
-                style={{
-                  display: 'flex',
-                  fontSize: 200,
-                  fontWeight: 900,
-                  color: '#ffffff',
-                  lineHeight: 1,
-                  marginTop: 12,
-                }}
-              >
-                {String(m.puntos_local)}
-              </div>
+              {nombre}
             </div>
-
             <div
               style={{
                 display: 'flex',
-                fontSize: 110,
-                color: '#3f3f46',
-                marginTop: 70,
+                fontSize: 190,
+                fontWeight: 900,
+                color: '#ffffff',
+                lineHeight: 1,
+              }}
+            >
+              {minutosSegundos(m.duracion_periodo_seg)}
+            </div>
+            <div
+              style={{
+                display: 'flex',
+                fontSize: 32,
+                color: '#a1a1aa',
+                letterSpacing: 10,
+                textTransform: 'uppercase',
                 fontWeight: 700,
               }}
             >
-              –
+              Tiempo total
             </div>
+          </div>
+        ) : (
+          <div
+            style={{
+              flex: 1,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 60 }}>
+              {/* LOCAL */}
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    fontSize: 36,
+                    color: '#fdba74',
+                    textTransform: 'uppercase',
+                    letterSpacing: 6,
+                    fontWeight: 800,
+                    maxWidth: 460,
+                    textAlign: 'center',
+                    overflow: 'hidden',
+                  }}
+                >
+                  {m.nombre_local}
+                </div>
+                <div
+                  style={{
+                    display: 'flex',
+                    fontSize: 200,
+                    fontWeight: 900,
+                    color: '#ffffff',
+                    lineHeight: 1,
+                    marginTop: 12,
+                  }}
+                >
+                  {String(m.puntos_local)}
+                </div>
+              </div>
 
-            {/* VISITANTE */}
+              <div
+                style={{
+                  display: 'flex',
+                  fontSize: 110,
+                  color: '#3f3f46',
+                  marginTop: 70,
+                  fontWeight: 700,
+                }}
+              >
+                –
+              </div>
+
+              {/* VISITANTE */}
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    fontSize: 36,
+                    color: '#7dd3fc',
+                    textTransform: 'uppercase',
+                    letterSpacing: 6,
+                    fontWeight: 800,
+                    maxWidth: 460,
+                    textAlign: 'center',
+                    overflow: 'hidden',
+                  }}
+                >
+                  {m.nombre_visitante}
+                </div>
+                <div
+                  style={{
+                    display: 'flex',
+                    fontSize: 200,
+                    fontWeight: 900,
+                    color: '#ffffff',
+                    lineHeight: 1,
+                    marginTop: 12,
+                  }}
+                >
+                  {String(m.puntos_visitante)}
+                </div>
+              </div>
+            </div>
             <div
               style={{
                 display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
+                marginTop: 28,
+                fontSize: 36,
+                color: '#a1a1aa',
+                letterSpacing: 10,
+                textTransform: 'uppercase',
+                fontWeight: 700,
               }}
             >
-              <div
-                style={{
-                  display: 'flex',
-                  fontSize: 36,
-                  color: '#7dd3fc',
-                  textTransform: 'uppercase',
-                  letterSpacing: 6,
-                  fontWeight: 800,
-                  maxWidth: 460,
-                  textAlign: 'center',
-                  overflow: 'hidden',
-                }}
-              >
-                {m.nombre_visitante}
-              </div>
-              <div
-                style={{
-                  display: 'flex',
-                  fontSize: 200,
-                  fontWeight: 900,
-                  color: '#ffffff',
-                  lineHeight: 1,
-                  marginTop: 12,
-                }}
-              >
-                {String(m.puntos_visitante)}
-              </div>
+              {`Periodo ${periodoEtiqueta}`}
             </div>
           </div>
-          <div
-            style={{
-              display: 'flex',
-              marginTop: 28,
-              fontSize: 36,
-              color: '#a1a1aa',
-              letterSpacing: 10,
-              textTransform: 'uppercase',
-              fontWeight: 700,
-            }}
-          >
-            {`Periodo ${periodoEtiqueta}`}
-          </div>
-        </div>
+        )}
 
         {/* FOOTER */}
         <div

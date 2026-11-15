@@ -5,7 +5,7 @@
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
 import { baseUrl } from '@/lib/url';
-import type { Marcador } from '@/lib/types';
+import { minutosSegundos, nombreMarcador, type Marcador } from '@/lib/types';
 import { CompartirEnlace } from '@/app/admin/CompartirEnlace';
 import { BotonEliminar } from '@/app/admin/BotonEliminar';
 import { CrearMarcadorForm } from './CrearMarcadorForm';
@@ -50,27 +50,64 @@ export default async function MarcadoresPage() {
         <div className="space-y-4">
           {marcadores.map((m) => {
             const expirado = new Date(m.expira_en).getTime() < ahora;
+            // Un cronómetro no tiene equipos: su nombre es el titulo. Sin esto
+            // la lista mostraba "LOCAL vs VISITANTE" en todos y no se podía
+            // saber cuál era cuál.
+            const esCrono = m.es_cronometro ?? false;
+            const nombre = nombreMarcador(m);
+            const sinNombre = esCrono && !(m.titulo ?? '').trim();
             return (
               <div key={m.id} className="rounded-lg border border-borde p-4 space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <p className="font-semibold">
-                      {m.nombre_local} <span className="text-tenue">vs</span> {m.nombre_visitante}
-                    </p>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[0.65rem] font-bold uppercase tracking-wide ring-1 ${
+                          esCrono
+                            ? 'bg-sky-500/15 ring-sky-400/40 text-sky-200'
+                            : 'bg-orange-600/20 ring-orange-400/40 text-orange-200'
+                        }`}
+                      >
+                        {esCrono ? '🕐 Cronómetro' : '🏀 Partido'}
+                      </span>
+                      <p className="font-semibold truncate">
+                        {esCrono ? (
+                          nombre
+                        ) : (
+                          <>
+                            {m.nombre_local} <span className="text-tenue">vs</span>{' '}
+                            {m.nombre_visitante}
+                          </>
+                        )}
+                      </p>
+                    </div>
                     <p className="text-xs text-tenue">
-                      Q{m.periodo} · {m.puntos_local}–{m.puntos_visitante} ·
-                      {' '}Expira {fechaCorta(m.expira_en)}
+                      {esCrono
+                        ? `Total ${minutosSegundos(m.duracion_periodo_seg)} · creado ${fechaCorta(m.created_at)}`
+                        : `Q${m.periodo} · ${m.puntos_local}–${m.puntos_visitante}`}
+                      {' · '}Expira {fechaCorta(m.expira_en)}
                       {expirado && <span className="ml-2 text-red-400">(expirado)</span>}
                     </p>
+                    {!esCrono && (m.titulo ?? '').trim() && (
+                      <p className="text-xs text-tenue truncate">{m.titulo}</p>
+                    )}
+                    {sinNombre && (
+                      <p className="text-[0.7rem] text-amber-300">
+                        Sin nombre: ponle uno en el control para reconocerlo acá.
+                      </p>
+                    )}
                   </div>
                 </div>
 
                 <CompartirEnlace
                   url={`${base}/marcador/${m.slug}`}
-                  etiqueta="Pantalla pública"
+                  etiqueta={esCrono ? 'Pantalla del cronómetro' : 'Pantalla pública'}
                   waMensaje={
-                    `🏀 Sigue el marcador en vivo: ${m.nombre_local} vs ${m.nombre_visitante} — ` +
-                    `${base}/marcador/${m.slug}`
+                    esCrono
+                      ? `🕐 Cronómetro en vivo: ${nombre} (${minutosSegundos(m.duracion_periodo_seg)}) — ` +
+                        `${base}/marcador/${m.slug}`
+                      : `🏀 Sigue el marcador en vivo: ${nombre} — ` +
+                        `${base}/marcador/${m.slug}`
                   }
                 />
 
@@ -104,7 +141,7 @@ export default async function MarcadoresPage() {
                   <BotonEliminar
                     action={eliminarMarcador}
                     id={m.id}
-                    nombre={`marcador ${m.nombre_local} vs ${m.nombre_visitante}`}
+                    nombre={`${esCrono ? 'cronómetro' : 'marcador'} ${nombre}`}
                   />
                 </div>
               </div>

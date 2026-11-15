@@ -388,6 +388,31 @@ export function formatearReloj(ms: number): string {
   return `${String(s).padStart(2, '0')}.${d}`;
 }
 
+// MM:SS sin relleno en los minutos (5:00, 0:45). Para etiquetas de duracion
+// total, no para el reloj en vivo (ese usa formatearReloj).
+export function minutosSegundos(seg: number): string {
+  const s = Math.max(0, Math.round(seg));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+// Nombre con el que se identifica un marcador en el listado, en el mensaje de
+// WhatsApp y en el preview del link. Un cronometro NO tiene equipos (el insert
+// pone LOCAL/VISITANTE fijos), asi que mostrar "LOCAL vs VISITANTE" dejaba
+// todos los cronometros indistinguibles: ahi manda el titulo.
+export function nombreMarcador(m: {
+  es_cronometro?: boolean | null;
+  titulo?: string | null;
+  nombre_local: string;
+  nombre_visitante: string;
+  duracion_periodo_seg: number;
+}): string {
+  if (!m.es_cronometro) return `${m.nombre_local} vs ${m.nombre_visitante}`;
+  const t = (m.titulo ?? '').trim();
+  // Sin titulo cae al total; el listado agrega la fecha de creacion al lado,
+  // que es lo que separa dos cronometros de 5:00.
+  return t || `Cronómetro ${minutosSegundos(m.duracion_periodo_seg)}`;
+}
+
 // ---- Torneos --------------------------------------------------------------
 export type EstadoTorneo =
   | 'convocados'

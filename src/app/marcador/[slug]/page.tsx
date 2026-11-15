@@ -7,7 +7,7 @@ import { createClient } from '@/lib/supabase/server';
 import { getSesion } from '@/lib/auth';
 import { urlPublica } from '@/lib/storage';
 import { BUCKET_EFECTOS, type EfectoSonido, type EfectoVisor } from '@/lib/sonidos';
-import type { Marcador } from '@/lib/types';
+import { minutosSegundos, nombreMarcador, type Marcador } from '@/lib/types';
 import { VisorMarcador } from './VisorMarcador';
 
 // Metadata por marcador: WhatsApp ve nombres + puntaje en el preview, no la
@@ -21,7 +21,9 @@ export async function generateMetadata({
   const supabase = await createClient();
   const { data } = await supabase
     .from('marcadores')
-    .select('nombre_local, nombre_visitante, puntos_local, puntos_visitante, periodo')
+    .select(
+      'nombre_local, nombre_visitante, puntos_local, puntos_visitante, periodo, es_cronometro, titulo, duracion_periodo_seg',
+    )
     .eq('slug', slug)
     .maybeSingle();
   if (!data) {
@@ -31,8 +33,15 @@ export async function generateMetadata({
     };
   }
   const periodo = data.periodo <= 4 ? `Q${data.periodo}` : `OT${data.periodo - 4}`;
-  const titulo = `🏀 ${data.nombre_local} ${data.puntos_local} – ${data.puntos_visitante} ${data.nombre_visitante}`;
-  const descripcion = `Marcador en vivo · Periodo ${periodo} · CMT BasketBall Club.`;
+  // Un cronómetro no tiene equipos ni puntaje: compartir el link mostraba
+  // "LOCAL 0 – 0 VISITANTE" en WhatsApp, igual en todos.
+  const esCrono = Boolean(data.es_cronometro);
+  const titulo = esCrono
+    ? `🕐 ${nombreMarcador(data)} · ${minutosSegundos(data.duracion_periodo_seg)}`
+    : `🏀 ${data.nombre_local} ${data.puntos_local} – ${data.puntos_visitante} ${data.nombre_visitante}`;
+  const descripcion = esCrono
+    ? 'Cronómetro en vivo · CMT BasketBall Club.'
+    : `Marcador en vivo · Periodo ${periodo} · CMT BasketBall Club.`;
   return {
     title: titulo,
     description: descripcion,

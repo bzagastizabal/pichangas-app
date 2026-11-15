@@ -180,7 +180,9 @@ export function CrearMarcadorForm() {
       {tipo === 'cronometro' && (
         <>
           <div className="sm:col-span-2">
-            <label className={label}>Nombre / Título (opcional)</label>
+            <label className={label}>
+              Nombre del cronómetro (con esto lo reconoces en la lista)
+            </label>
             <input
               name="titulo_cronometro"
               defaultValue=""
