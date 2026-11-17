@@ -4,9 +4,10 @@ import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
 import { baseUrl } from '@/lib/url';
-import type { Marcador } from '@/lib/types';
+import { nombreMarcador, type Marcador } from '@/lib/types';
 import { ControlMarcador } from './ControlMarcador';
 import { LinkOperador } from './LinkOperador';
+import { CompartirEnlace } from '@/app/admin/CompartirEnlace';
 
 export default async function ControlPage({
   params,
@@ -36,9 +37,7 @@ export default async function ControlPage({
         <Link href="/admin/marcadores" className="text-sm text-tenue hover:underline">
           ← Marcadores
         </Link>
-        <h1 className="text-2xl font-bold">
-          Control: {inicial.nombre_local} vs {inicial.nombre_visitante}
-        </h1>
+        <h1 className="text-2xl font-bold">Control: {nombreMarcador(inicial)}</h1>
         <p className="text-xs text-tenue">
           Pantalla pública:{' '}
           <a
@@ -57,6 +56,21 @@ export default async function ControlPage({
           url={`${base}/marcador/${inicial.slug}?op=${claveOperador}`}
         />
       )}
+
+      {/* Segundo celular: graba el partido con el marcador sobreimpreso.
+          Es solo-lectura, por eso va sin clave de operador. */}
+      <div className="rounded-lg border border-borde p-3 space-y-2">
+        <p className="text-xs uppercase tracking-widest text-tenue">🎥 Cámara (otro celular)</p>
+        <p className="text-xs text-tenue">
+          Abre este enlace en el teléfono que va al trípode: graba el partido con
+          este marcador encima. El video se queda en ese teléfono.
+        </p>
+        <CompartirEnlace
+          url={`${base}/grabar/${inicial.slug}`}
+          etiqueta="Grabar"
+          waMensaje={`🎥 Abre este link para grabar: ${base}/grabar/${inicial.slug}`}
+        />
+      </div>
 
       <ControlMarcador inicial={inicial} />
     </div>

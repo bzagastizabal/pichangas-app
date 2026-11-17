@@ -6,11 +6,12 @@ import { usePathname } from 'next/navigation';
 import { ContactosStaff } from '@/components/ContactosStaff';
 
 // Botón flotante de ayuda (abajo a la derecha): guía + contacto del staff.
-// Se oculta en pantallas de marcador (proyección) para no contaminar la vista.
+// Se oculta en pantallas de marcador (proyección) y en la de grabación, donde
+// flotaba justo encima del botón de detener.
 export function BotonAyuda() {
   const [open, setOpen] = useState(false);
   const pathname = usePathname() ?? '';
-  if (pathname.startsWith('/marcador/')) return null;
+  if (pathname.startsWith('/marcador/') || pathname.startsWith('/grabar/')) return null;
 
   return (
     <>

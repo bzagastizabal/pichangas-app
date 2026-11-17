@@ -296,8 +296,28 @@ decide si la pichanga se realiza o se cancela.)
     Lo mismo en el preview del link: `generateMetadata` y el OG dinámico de
     `/marcador/[slug]` traen una variante de cronómetro (título + tiempo total +
     badge "CRONÓMETRO EN VIVO") en vez de "LOCAL 0 – 0 VISITANTE".
+  - **Grabación local con el marcador sobreimpreso** (`/grabar/<slug>`): un
+    SEGUNDO celular en trípode graba el partido mientras el primero opera el
+    marcador. La cámara va a un `<video>` oculto, cada frame se copia a un
+    `<canvas>` y encima se dibuja el marcador (`lib/overlay-grabacion.ts`,
+    lower third con insignia + título + reloj + puntajes); lo que se graba es
+    el canvas (`captureStream` → MediaRecorder), así que el archivo sale con el
+    marcador quemado. El estado llega por `useMarcadorEnVivo()`, suscripción
+    SOLO-LECTURA (postgres_changes + canal fast) extraída aparte para no tocar
+    el visor. La página es pública y no muta nada, por eso no pide sesión ni
+    clave de operador; el link se copia desde el panel de control.
+    Detalles que importan: los trozos se escriben a OPFS cada 2 s (no se
+    acumula media hora de video en RAM, y un corte no se lleva lo grabado),
+    hay botón "guardar parte" para no terminar con un archivo gigante, el
+    nombre del archivo lleva `nombreMarcador()` + fecha, y la familia de
+    Orbitron se lee de la variable CSS porque next/font la renombra con hash.
+    Límite del navegador: la pantalla no se puede apagar ni salir de la app —
+    el sistema le corta la cámara (de ahí el wake lock y el aviso).
   - Pendiente: integraciones de proyección al TV (QR del visor en el control, modo overlay
-    transparente para OBS, manifest PWA para Android TV).
+    transparente para OBS, manifest PWA para Android TV). Para repetición
+    instantánea de 30 s evaluamos WebRTC entre celulares (~3 días) vs OBS en
+    una laptop (replay buffer nativo + overlay como browser source, ~1 día):
+    quedó pendiente de decidir si hay laptop en la cancha.
 
 ## Convenciones
 - Código y UI en español. Variables/tablas en español (ya establecido en el esquema).
