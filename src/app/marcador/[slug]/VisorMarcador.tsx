@@ -18,6 +18,7 @@ import {
 import { AvisosCronometro } from '@/components/AvisosCronometro';
 import { useMantenerPantalla } from '@/lib/wake-lock';
 import { BotonPantalla } from '@/components/BotonPantalla';
+import { BotonPotencia } from '@/components/BotonPotencia';
 import { BotonSubmit } from '@/components/BotonSubmit';
 import { fijarTotalCronometro } from '@/app/admin/marcadores/[id]/control/actions';
 import {
@@ -1090,6 +1091,7 @@ export function VisorMarcador({
               🎛 <span className="hidden sm:inline">Controles</span>
             </button>
           )}
+          {sonidoOn && audioListo && <BotonPotencia />}
           {sonidoOn && audioListo && <SelectorVoz />}
           <BotonPantalla
             estado={estadoPantalla}
@@ -1202,6 +1204,7 @@ export function VisorMarcador({
             sonidoOn && !audioListo ? 'opacity-100' : 'opacity-30'
           }`}
         >
+          {sonidoOn && audioListo && <BotonPotencia compacto />}
           <BotonPantalla
             estado={estadoPantalla}
             activo={pantallaOn}
@@ -1318,6 +1321,8 @@ export function VisorMarcador({
               onReintentar={reintentarPantalla}
               tam="grande"
             />
+
+            {sonidoOn && audioListo && <BotonPotencia compacto />}
 
             <BotonSonido
               sonidoOn={sonidoOn}

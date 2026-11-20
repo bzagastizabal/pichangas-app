@@ -7,7 +7,12 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { actualizarAvisos } from '@/app/admin/marcadores/[id]/control/actions';
-import { anunciarVoz, desbloquearAudio, tocarBeep } from '@/lib/audio-marcador';
+import {
+  anunciarVoz,
+  desbloquearAudio,
+  reproducirClip,
+  tocarBeep,
+} from '@/lib/audio-marcador';
 import { coberturaPack, textoCobertura } from '@/lib/voces';
 import { usePaquetesVoz } from '@/components/usePaquetesVoz';
 import {
@@ -64,7 +69,11 @@ export function AvisosCronometro({ m }: { m: Marcador }) {
   async function probar() {
     await desbloquearAudio();
     const seg = avisos[avisos.length - 1] ?? 60;
-    anunciarVoz(textoAviso(seg), { veces: repetir });
+    // Si el pack ya está cargado (dock del visor) suena el clip REAL, con el
+    // mismo refuerzo que en vivo; en el panel de control cae a la sintetizada.
+    if (!reproducirClip(`h${seg}`, { veces: repetir })) {
+      anunciarVoz(textoAviso(seg), { veces: repetir });
+    }
     if (beep > 0) setTimeout(() => tocarBeep(0.3, 1200), 400);
   }
 

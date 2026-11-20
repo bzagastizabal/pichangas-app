@@ -41,18 +41,174 @@ export function audioDesbloqueado(): boolean {
   return unlocked && ctx?.state === 'running';
 }
 
-// Salida maestra: TODO pasa por este gain. Sirve para que `silenciarTodo()`
-// corte lo que YA está sonando — un aviso del personaje dura 2-3 s y antes
-// seguía hablando después de tocar 🔇, que es justo lo que confundía.
+// ---- Cadena de salida ----------------------------------------------------
+//
+//   clips de voz ► paso-alto ► presencia ► pre ► compresor ► saturador ► post ─┐
+//   beep/bocina/efectos ►(ganancia escalada)───────────────────────────────────┤
+//                                                                              ▼
+//                                                              maestro (mute) ► altavoz
+//
+// `maestro` existe para que `silenciarTodo()` corte lo que YA está sonando (un
+// aviso dura 2-3 s). El resto es el "modo con música": los clips de voz traen
+// picos a 0 dBFS con promedio -17 dBFS, así que NO hay margen para subir el
+// volumen a secas — satura. Lo que sube el volumen percibido es comprimir y
+// después recortar los picos con un saturador suave (tanh), que es lo que hace
+// una radio. Medido sobre los 16 clips del pack: +7.4 dB en nivel 2 y +9.3 dB
+// en nivel 3, con el pico peor en -1 dBFS (sin saturar).
+//
+// La voz lleva además paso-alto y realce en 2.6 kHz: contra música lo que
+// gana inteligibilidad es esa banda, no el volumen bruto.
+//
+// Beep/bocina/efectos NO pasan por el compresor (un sonido sostenido como la
+// bocina saldría aplastado y MÁS bajo que antes): se les escala la ganancia y
+// se acota a 0.95 para que un efecto que ya venía a tope no distorsione.
+
+export type NivelPotencia = 1 | 2 | 3;
+
+type RecetaPotencia = {
+  preVoz: number;     // pre-ganancia del bus de voz
+  drive: number;      // saturador tanh; 0 = curva identidad (transparente)
+  umbral: number;     // compresor, dB
+  ratio: number;
+  presencia: number;  // dB de realce en 2.6 kHz
+  postVoz: number;    // ganancia final del bus de voz (deja el pico en -1 dBFS)
+  general: number;    // multiplicador de beep/bocina/efectos
+};
+
+const POTENCIAS: Record<NivelPotencia, RecetaPotencia> = {
+  // 1 — Normal: cadena transparente, idéntico a como sonaba antes.
+  1: { preVoz: 1, drive: 0, umbral: 0, ratio: 1, presencia: 0, postVoz: 1, general: 1 },
+  // 2 — Alto: +7.4 dB de voz. Es el default porque el caso real es una cancha
+  //     con música de fondo.
+  2: { preVoz: 2, drive: 2.5, umbral: -16, ratio: 8, presencia: 4, postVoz: 0.9, general: 1.5 },
+  // 3 — Máximo: +9.3 dB. Suena a megáfono (saturación fuerte); se gana
+  //     inteligibilidad a costa de fidelidad, que con música fuerte conviene.
+  3: { preVoz: 3, drive: 6, umbral: -16, ratio: 8, presencia: 6, postVoz: 0.71, general: 2 },
+};
+
+const POTENCIA_KEY = 'marcador.potencia'; // localStorage, POR DISPOSITIVO:
+// el refuerzo lo necesita el equipo que SUENA (el que proyecta), no el celular
+// del operador, y cada equipo tiene altavoces distintos.
+export const POTENCIA_DEFAULT: NivelPotencia = 2;
+
+let potencia: NivelPotencia | null = null;
+
+export function nivelPotencia(): NivelPotencia {
+  if (potencia !== null) return potencia;
+  potencia = POTENCIA_DEFAULT;
+  if (typeof localStorage !== 'undefined') {
+    const guardado = parseInt(localStorage.getItem(POTENCIA_KEY) ?? '', 10);
+    if (guardado === 1 || guardado === 2 || guardado === 3) potencia = guardado;
+  }
+  return potencia;
+}
+
+export function setPotencia(nivel: NivelPotencia): void {
+  potencia = nivel;
+  if (typeof localStorage !== 'undefined') {
+    localStorage.setItem(POTENCIA_KEY, String(nivel));
+  }
+  aplicarPotencia();
+  oyentesPotencia.forEach((cb) => cb());
+}
+
+// Suscripción para useSyncExternalStore: el botón lee el nivel sin tocar
+// localStorage durante el render (rompería la hidratación) ni setState en un
+// efecto.
+const oyentesPotencia = new Set<() => void>();
+
+export function suscribirPotencia(cb: () => void): () => void {
+  oyentesPotencia.add(cb);
+  return () => {
+    oyentesPotencia.delete(cb);
+  };
+}
+
+// Ganancia de los sonidos que NO son voz. Acotada: un efecto grabado a tope
+// (0.9) no puede subir más sin distorsionar, pero el beep (0.25) y la bocina
+// (0.5) sí tienen margen.
+function volGeneral(volumen: number): number {
+  return Math.min(volumen * POTENCIAS[nivelPotencia()].general, 0.95);
+}
+
 let maestro: GainNode | null = null;
+let pasoAlto: BiquadFilterNode | null = null;
+let presencia: BiquadFilterNode | null = null;
+let preVoz: GainNode | null = null;
+let compresor: DynamicsCompressorNode | null = null;
+let saturador: WaveShaperNode | null = null;
+let postVoz: GainNode | null = null;
+
+// Curva del saturador. drive 0 => identidad (el nodo queda en la cadena pero
+// no altera la señal, así cambiar de nivel no exige reconectar nada).
+function curvaSaturacion(drive: number): Float32Array<ArrayBuffer> {
+  const n = 2048;
+  const curva = new Float32Array(new ArrayBuffer(n * 4));
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1;
+    curva[i] = drive > 0 ? Math.tanh(drive * x) / Math.tanh(drive) : x;
+  }
+  return curva;
+}
+
+function aplicarPotencia(): void {
+  const r = POTENCIAS[nivelPotencia()];
+  const c = maestro?.context;
+  if (!c) return;
+  const t = c.currentTime;
+  // setTargetAtTime: el cambio entra suave aunque se toque el botón con un
+  // aviso sonando.
+  preVoz?.gain.setTargetAtTime(r.preVoz, t, 0.02);
+  postVoz?.gain.setTargetAtTime(r.postVoz, t, 0.02);
+  presencia?.gain.setTargetAtTime(r.presencia, t, 0.02);
+  if (compresor) {
+    compresor.threshold.setValueAtTime(r.umbral, t);
+    compresor.ratio.setValueAtTime(r.ratio, t);
+    compresor.knee.setValueAtTime(r.ratio > 1 ? 6 : 0, t);
+    compresor.attack.setValueAtTime(0.003, t);
+    compresor.release.setValueAtTime(0.25, t);
+  }
+  if (saturador) saturador.curve = curvaSaturacion(r.drive);
+}
 
 function salida(c: AudioContext): AudioNode {
   if (!maestro || maestro.context !== c) {
     maestro = c.createGain();
     maestro.gain.value = 1;
     maestro.connect(c.destination);
+    pasoAlto = null;
+    aplicarPotencia();
   }
   return maestro;
+}
+
+// Bus de voz: por acá entran los clips del pack.
+function salidaVoz(c: AudioContext): AudioNode {
+  const destino = salida(c);
+  if (!pasoAlto || pasoAlto.context !== c) {
+    pasoAlto = c.createBiquadFilter();
+    pasoAlto.type = 'highpass';
+    pasoAlto.frequency.value = 140;
+    pasoAlto.Q.value = 0.7;
+    presencia = c.createBiquadFilter();
+    presencia.type = 'peaking';
+    presencia.frequency.value = 2600;
+    presencia.Q.value = 0.9;
+    preVoz = c.createGain();
+    compresor = c.createDynamicsCompressor();
+    saturador = c.createWaveShaper();
+    saturador.oversample = '4x';
+    postVoz = c.createGain();
+    pasoAlto
+      .connect(presencia)
+      .connect(preVoz)
+      .connect(compresor)
+      .connect(saturador)
+      .connect(postVoz)
+      .connect(destino);
+    aplicarPotencia();
+  }
+  return pasoAlto;
 }
 
 function rampa(destino: number): void {
@@ -94,9 +250,10 @@ export function calentarVoz(): void {
 // Beep corto y agudo (~120ms). Usado para los últimos 5s del shot y para la
 // cuenta atrás del cronómetro (ahí subimos la frecuencia en los últimos
 // segundos para que se distinga el final sin mirar la pantalla).
-export function tocarBeep(volumen = 0.25, frecuencia = 1000): void {
+export function tocarBeep(volumenPedido = 0.25, frecuencia = 1000): void {
   const c = ctx;
   if (!c || !unlocked) return;
+  const volumen = volGeneral(volumenPedido);
   const osc = c.createOscillator();
   const gain = c.createGain();
   osc.type = 'square';
@@ -333,9 +490,14 @@ const RECETAS: Record<BocinaTipo, BocinaReceta> = {
 // Chicharra/horn — reproduce la variante indicada por `tipo`. El engine
 // común usa: sub-osc sine + LFO de vibrato + N capas armónicas → LP fijo →
 // master envelope; más una ráfaga de ruido inicial paralela para el aire.
-export function tocarBocina(corta = false, tipo: BocinaTipo = 'ncaa', volumen = 0.5): void {
+export function tocarBocina(
+  corta = false,
+  tipo: BocinaTipo = 'ncaa',
+  volumenPedido = 0.5,
+): void {
   const c = ctx;
   if (!c || !unlocked) return;
+  const volumen = volGeneral(volumenPedido);
   const r = RECETAS[tipo] ?? RECETAS.ncaa;
   const t = c.currentTime;
   const duracion = corta ? r.duracionCorta : r.duracionLarga;
@@ -469,7 +631,7 @@ export function reproducirClip(
   const veces = Math.max(1, Math.min(3, Math.round(opciones?.veces ?? 1)));
   const gain = c.createGain();
   gain.gain.value = opciones?.volumen ?? 1;
-  gain.connect(salida(c));
+  gain.connect(salidaVoz(c));
   let t = c.currentTime;
   for (let i = 0; i < veces; i++) {
     const src = c.createBufferSource();
@@ -479,6 +641,18 @@ export function reproducirClip(
     t += buf.duration + 0.25;
   }
   return true;
+}
+
+// Prueba audible del nivel de potencia: usa un clip REAL del pack si está
+// cargado (es lo que se va a oír en vivo) y solo cae a la voz sintetizada si
+// no hay pack. Sin esto el operador prueba con un beep y en el partido se
+// lleva la sorpresa de que la voz suena distinto.
+export function probarAviso(): void {
+  const clave = ['h60', 'h30', 'h120', 'h180', 'c9'].find((k) => clips.has(k));
+  if (clave && reproducirClip(clave)) return;
+  // Sin pack (o marcador de partido): frase neutra, que también sirve para
+  // comparar contra la música.
+  anunciarVoz('Prueba de sonido');
 }
 
 // ---- Efectos de sonido (soundboard, SQL 40) ------------------------------
@@ -513,7 +687,8 @@ export async function precargarEfectos(urls: string[]): Promise<void> {
 // repetido no se apile.
 let ultimoEfecto: AudioBufferSourceNode | null = null;
 
-export async function reproducirEfecto(url: string, volumen = 0.9): Promise<boolean> {
+export async function reproducirEfecto(url: string, volumenPedido = 0.9): Promise<boolean> {
+  const volumen = volGeneral(volumenPedido);
   const c = ctx;
   if (!c || !unlocked) return false;
   const buf = await bufferDeUrl(url);

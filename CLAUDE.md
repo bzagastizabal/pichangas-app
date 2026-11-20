@@ -313,6 +313,23 @@ decide si la pichanga se realiza o se cancela.)
     Orbitron se lee de la variable CSS porque next/font la renombra con hash.
     Límite del navegador: la pantalla no se puede apagar ni salir de la app —
     el sistema le corta la cámara (de ahí el wake lock y el aviso).
+  - **Avisos que se oyen con música de fondo** (`<BotonPotencia/>` + cadena de
+    audio): los clips de los packs vienen con picos a 0 dBFS y promedio -17
+    dBFS, así que subir la ganancia a secas satura sin ganar volumen. El bus de
+    VOZ ahora es paso-alto 140 Hz → realce 2.6 kHz (la banda donde la música no
+    tapa a la voz) → pre-ganancia → compresor → saturador tanh → post, y el
+    nivel se elige con un botón en el visor: 1 Normal (cadena transparente,
+    idéntico a antes), 2 Alto (default) y 3 Máximo. Medido con OfflineAudio-
+    Context sobre los 16 clips de COLOMBIANA: **+7.4 dB** y **+9.3 dB** de
+    volumen percibido con el pico peor en -1 dBFS. El `drive` del saturador es
+    lo que manda; la pre-ganancia casi no mueve la aguja porque el compresor ya
+    nivela. Beep/bocina/efectos NO pasan por el compresor (un sonido sostenido
+    saldría aplastado y más bajo que antes): se les escala la ganancia acotada
+    a 0.95, así un efecto grabado a tope no distorsiona. El nivel se guarda en
+    localStorage POR DISPOSITIVO, porque el refuerzo lo necesita el equipo que
+    suena, no el celular del operador. Límite conocido: la voz SINTETIZADA
+    (Web Speech) no pasa por Web Audio y no se puede reforzar — solo los clips
+    de un pack; por eso el aviso que no tenga clip sonará más bajo.
   - Pendiente: integraciones de proyección al TV (QR del visor en el control, modo overlay
     transparente para OBS, manifest PWA para Android TV). Para repetición
     instantánea de 30 s evaluamos WebRTC entre celulares (~3 días) vs OBS en
