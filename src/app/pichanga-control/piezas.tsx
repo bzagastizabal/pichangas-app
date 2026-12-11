@@ -15,6 +15,11 @@ const TONOS: Record<Tono, string> = {
   zinc: 'bg-white/5 ring-white/15 text-zinc-300',
 };
 
+/** "1 partido" / "2 partidos": el plural a mano se nota en una vista pública. */
+export function plural(n: number, singular: string, plural_?: string): string {
+  return `${n} ${n === 1 ? singular : (plural_ ?? singular + 's')}`;
+}
+
 export function Chip({
   tono = 'zinc',
   children,

@@ -20,7 +20,7 @@ import {
   PanelLiguilla,
   PanelSiguiente,
 } from '@/app/pichanga-control/PanelesRotacion';
-import { Chip, Panel } from '@/app/pichanga-control/piezas';
+import { Chip, Panel, plural } from '@/app/pichanga-control/piezas';
 import { useAhora } from '@/app/pichanga-control/usePichanga';
 
 type Pestana = 'matriz' | 'historial';
@@ -57,7 +57,7 @@ export function VistaPublica({ inicial }: { inicial: Jornada }) {
   }, [inicial.id]);
 
   return (
-    <div className="min-h-full bg-[#060d1c] bg-[radial-gradient(ellipse_at_top,#132a52_0%,#070e1e_55%,#04080f_100%)] text-zinc-100">
+    <div className="min-h-screen bg-[#060d1c] bg-[radial-gradient(ellipse_at_top,#132a52_0%,#070e1e_55%,#04080f_100%)] text-zinc-100">
       <header className="sticky top-0 z-20 border-b border-white/10 bg-[#070e1e]/90 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-2">
           <Image src="/cmt_insignia.png" alt="CMT" width={1500} height={1500} className="h-8 w-8" />
@@ -66,8 +66,8 @@ export function VistaPublica({ inicial }: { inicial: Jornada }) {
               {j.nombre}
             </h1>
             <p className="truncate text-[11px] text-zinc-400">
-              {MODALIDADES.find((m) => m.id === j.modalidad)?.nombre} · {j.equipos.length} equipos ·{' '}
-              {j.historial.length} partidos
+              {MODALIDADES.find((m) => m.id === j.modalidad)?.nombre} ·{' '}
+              {plural(j.equipos.length, 'equipo')} · {plural(j.historial.length, 'partido')}
             </p>
           </div>
           <Chip tono={j.cerrada ? 'verde' : 'cielo'}>{j.cerrada ? 'Jornada cerrada' : 'En vivo'}</Chip>

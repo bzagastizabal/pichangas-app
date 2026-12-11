@@ -12,7 +12,7 @@ import {
   puedeDeshacer,
 } from '@/lib/pichanga-control/motor';
 import type { Jornada, MotivoFin } from '@/lib/pichanga-control/tipos';
-import { BotonTactil, Chip, Panel, Vacio } from './piezas';
+import { BotonTactil, Chip, Panel, Vacio, plural } from './piezas';
 
 export function PanelMatriz({ j }: { j: Jornada }) {
   const { equipos, veces } = matrizCruces(j);
@@ -219,7 +219,7 @@ export function PanelHistorial({
       icono="📜"
       extra={
         <>
-          <Chip tono="zinc">{j.historial.length} partidos</Chip>
+          <Chip tono="zinc">{plural(j.historial.length, 'partido')}</Chip>
           {puede && (
             <BotonTactil
               tono="ambar"

@@ -21,7 +21,7 @@ import { PanelCola, PanelLiguilla, PanelSiguiente } from './PanelesRotacion';
 import { PanelSimulador } from './PanelSimulador';
 import { RegistroEquipos } from './RegistroEquipos';
 import { Tablero } from './Tablero';
-import { BotonTactil, Chip, Panel, type Tono } from './piezas';
+import { BotonTactil, Chip, Panel, plural, type Tono } from './piezas';
 import { useEnlaceMarcador, type Enlace } from './useEnlaceMarcador';
 import { useAhora, usePichanga, type Sync } from './usePichanga';
 
@@ -72,7 +72,7 @@ export function PichangaControl({
   return (
     <div
       ref={raiz}
-      className="min-h-full bg-[#060d1c] bg-[radial-gradient(ellipse_at_top,#132a52_0%,#070e1e_55%,#04080f_100%)] text-zinc-100"
+      className="min-h-screen bg-[#060d1c] bg-[radial-gradient(ellipse_at_top,#132a52_0%,#070e1e_55%,#04080f_100%)] text-zinc-100"
     >
       <header className="sticky top-0 z-20 border-b border-white/10 bg-[#070e1e]/90 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-2">
@@ -286,7 +286,7 @@ function Bienvenida({
                 >
                   <span className="text-sm font-semibold">{j.nombre}</span>
                   <span className="ml-2 text-[11px] text-zinc-400">
-                    {j.equipos.length} equipos · {j.historial.length} partidos
+                    {plural(j.equipos.length, 'equipo')} · {plural(j.historial.length, 'partido')}
                   </span>
                 </button>
               </li>
@@ -389,7 +389,8 @@ function PanelJornadas({
                     month: 'short',
                     year: 'numeric',
                   })}{' '}
-                  · {j.equipos.length} equipos · {j.historial.length} partidos
+                  · {plural(j.equipos.length, 'equipo')} ·{' '}
+                  {plural(j.historial.length, 'partido')}
                 </p>
               </button>
               {j.esDemo && <Chip tono="ambar">demo</Chip>}
