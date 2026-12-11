@@ -402,10 +402,16 @@ function DockCronometro({
 // Cartel mientras el sonido está activado pero el navegador todavía no
 // habilitó el audio. `pointer-events-none` para no comerse justo el toque que
 // lo habilita.
-function AvisoAudio({ visible }: { visible: boolean }) {
+// `bajoTitulo`: cuando el marcador tiene título (SQL 32) el cartel caía justo
+// encima y se leían los dos textos superpuestos en la proyección. Baja lo
+// suficiente para quedar debajo, que es espacio libre en los tres layouts.
+function AvisoAudio({ visible, bajoTitulo = false }: { visible: boolean; bajoTitulo?: boolean }) {
   if (!visible) return null;
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex justify-center p-3">
+    <div
+      className="pointer-events-none absolute inset-x-0 top-0 z-30 flex justify-center p-3"
+      style={bajoTitulo ? { paddingTop: 'clamp(2.2rem, 5vmin, 4.5rem)' } : undefined}
+    >
       <span className="animate-pulse rounded-full bg-amber-500/25 px-4 py-2 text-xs font-bold text-amber-100 ring-1 ring-amber-400/60 sm:text-sm">
         🔊 Toca la pantalla para habilitar el audio
       </span>
@@ -1077,7 +1083,7 @@ export function VisorMarcador({
         }}
       >
         <MarcaAgua ancho="min(72vmin, 80vmax)" />
-        <AvisoAudio visible={sonidoOn && !audioListo} />
+        <AvisoAudio visible={sonidoOn && !audioListo} bajoTitulo={Boolean(m.titulo)} />
 
         {/* Botones flotantes — opacos mientras falte habilitar el audio, para
             que el 🔊 ámbar no se pierda al 40% en la esquina. */}
@@ -1199,7 +1205,7 @@ export function VisorMarcador({
     >
       {/* Insignia CMT como marca de agua al centro */}
       <MarcaAgua />
-      <AvisoAudio visible={sonidoOn && !audioListo} />
+      <AvisoAudio visible={sonidoOn && !audioListo} bajoTitulo={Boolean(m.titulo)} />
 
       {/* Líneas de "cancha" decorativas */}
       <div

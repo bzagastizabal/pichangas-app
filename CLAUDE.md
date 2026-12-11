@@ -272,6 +272,9 @@ decide si la pichanga se realiza o se cancela.)
       un partido de 5 min nunca sonaría, porque el aviso se dispara al CRUZAR el segundo hacia
       abajo y el reloj arranca justo en 300.
     - **Expira a las 72 h** (antes 24): la pichanga se arma el viernes y se juega el domingo.
+    - `<AvisoAudio/>` ("Toca la pantalla para habilitar el audio") es `absolute top-0` y caía
+      justo encima del `titulo` del marcador: en la proyección se leían los dos textos
+      superpuestos. Con título baja `clamp(2.2rem, 5vmin, 4.5rem)`.
     - Selector de **pack de voz** en la barra (`usePaquetesVoz`), antes de proyectar y también
       en caliente una vez enlazado (`cambiarVoz` → `voz_paquete_id`); el visor recarga el pack
       por Realtime. `<AvisosCronometro/>` aparece ahora en `/admin/marcadores/[id]/control`
