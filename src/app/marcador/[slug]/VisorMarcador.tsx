@@ -766,8 +766,16 @@ export function VisorMarcador({
     reanudarAudio();
     // Warm-up de SpeechSynthesis dentro del gesture del usuario. Sin esto,
     // algunos navegadores (iOS Safari) bloquean el primer speak posterior.
-    if (ok && m.es_cronometro && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      anunciarVoz('Cronómetro listo', { volumen: 0.6, rate: 1.05 });
+    if (
+      ok &&
+      (m.tiene_avisos ?? m.es_cronometro) &&
+      typeof window !== 'undefined' &&
+      'speechSynthesis' in window
+    ) {
+      anunciarVoz(m.es_cronometro ? 'Cronómetro listo' : 'Marcador listo', {
+        volumen: 0.6,
+        rate: 1.05,
+      });
     }
     // La intención queda en ON aunque el desbloqueo falle: el botón pasa a
     // ámbar pidiendo un toque en la pantalla en vez de volver a 🔇.
@@ -928,11 +936,13 @@ export function VisorMarcador({
         lastShotSecRef.current = Math.ceil(nuevoShot / 1000);
       }
 
-      // Cronómetro: avisos configurables (SQL 36) por cruce de segundo.
+      // Avisos configurables (SQL 36) por cruce de segundo:
       //   - hitos de voz (3 min, 1 min, 30 s...) repetidos N veces
       //   - beep por segundo desde `beepDesde` hasta 1 (últimos 5 más agudos)
       //   - cuenta hablada opcional de los últimos N segundos
-      if (m.es_cronometro) {
+      // Ya no son exclusivos del cronómetro (SQL 43): un marcador de partido
+      // los tiene si se pidieron, como el que crea Pichanga Control.
+      if (m.tiene_avisos ?? m.es_cronometro) {
         const seg = Math.ceil(nuevoReloj / 1000);
         if (seg < lastSegRef.current && sonidoOn && m.reloj_corriendo) {
           // Con pack de voz suena el clip; si falta ese audio, voz del sistema.

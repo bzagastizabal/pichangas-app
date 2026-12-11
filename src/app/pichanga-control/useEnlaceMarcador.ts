@@ -30,7 +30,7 @@ import {
   reiniciarReloj,
   restanteMs,
 } from '@/lib/pichanga-control/motor';
-import { cargarMarcador, empujarMarcador } from '@/lib/pichanga-control/remoto';
+import { cargarMarcador, empujarMarcador, fijarVozMarcador } from '@/lib/pichanga-control/remoto';
 import type { Jornada } from '@/lib/pichanga-control/tipos';
 import type { Marcador } from '@/lib/types';
 import { crearMarcadorDeJornada } from './acciones';
@@ -51,8 +51,11 @@ export type Enlace = {
   estado: EstadoEnlace;
   slug: string | null;
   reloj: RelojCompartido;
-  enlazar: () => void;
+  enlazar: (vozPaqueteId?: string | null) => void;
   desenlazar: () => void;
+  // Pack de voz de los avisos (SQL 37/43). null = voz sintetizada del sistema.
+  vozPaqueteId: string | null;
+  cambiarVoz: (vozPaqueteId: string | null) => void;
   trabajando: boolean;
   error: string | null;
 };
@@ -247,7 +250,8 @@ export function useEnlaceMarcador({
     void mandar('reset');
   }, [marcadorId, j, emitir, mandar]);
 
-  const enlazar = useCallback(() => {
+  const enlazar = useCallback(
+    (vozPaqueteId?: string | null) => {
     if (trabajando || !j) return;
     setTrabajando(true);
     setError(null);
@@ -257,6 +261,7 @@ export function useEnlaceMarcador({
       nombreLocal: cancha ? nombreDe(j, cancha.localId) : 'LOCAL',
       nombreVisitante: cancha ? nombreDe(j, cancha.visitanteId) : 'VISITANTE',
       duracionSeg: j.reglas.duracionSeg,
+      vozPaqueteId,
     })
       .then((r) => {
         if (r.marcador) {
@@ -269,7 +274,23 @@ export function useEnlaceMarcador({
       })
       .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Error inesperado.'))
       .finally(() => setTrabajando(false));
-  }, [j, aplicar, trabajando]);
+    },
+    [j, aplicar, trabajando],
+  );
+
+  /** Cambia el pack de voz en caliente: el visor lo recarga por Realtime. */
+  const cambiarVoz = useCallback(
+    (vozPaqueteId: string | null) => {
+      if (!marcadorId) return;
+      setCache((prev) =>
+        prev && prev.id === marcadorId
+          ? { id: marcadorId, m: { ...prev.m, voz_paquete_id: vozPaqueteId } }
+          : prev,
+      );
+      void fijarVozMarcador(marcadorId, vozPaqueteId);
+    },
+    [marcadorId],
+  );
 
   const desenlazar = useCallback(() => {
     setCache(null);
@@ -284,6 +305,8 @@ export function useEnlaceMarcador({
     reloj,
     enlazar,
     desenlazar,
+    vozPaqueteId: marcador?.voz_paquete_id ?? null,
+    cambiarVoz,
     trabajando,
     error,
   };

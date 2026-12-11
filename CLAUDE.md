@@ -259,6 +259,27 @@ decide si la pichanga se realiza o se cancela.)
     Jornadas) con `<ResumenJornada/>`: partidos, cruces distintos, duración y podio. Ordena por
     victorias y de ahí por porcentaje, y si la brecha de partidos jugados es > 1 lo dice: en una
     pichanga donde el ganador se queda, jugar más es consecuencia de ganar, no una clasificación.
+  - **SQL 43 — los avisos de voz dejan de ser exclusivos del cronómetro**: el visor disparaba los
+    hitos dentro de un `if (m.es_cronometro)`, así que el marcador de PARTIDO que crea Pichanga
+    Control llegaba a cero mudo. Columna `marcadores.tiene_avisos` (default false, backfill a
+    true para los cronómetros existentes) y el gate pasa a `m.tiene_avisos ?? m.es_cronometro`
+    —el `??` conserva el comportamiento viejo si la migración no corrió—. NO se abrió el `if`
+    para todos: los marcadores de partido que ya existen traen `avisos_seg` con el default y
+    empezarían a hablar en mitad de un partido sin que nadie lo pidiera.
+    - El marcador de la pichanga nace con `tiene_avisos`, `avisos_repetir: 2`,
+      `beep_desde_seg: 15`, `voz_cuenta_desde: 9` (los packs traen c9…c1) y los hitos
+      `[300,180,120,60,30,10]` **filtrados a los que caben en el partido**: un aviso de 5 min en
+      un partido de 5 min nunca sonaría, porque el aviso se dispara al CRUZAR el segundo hacia
+      abajo y el reloj arranca justo en 300.
+    - **Expira a las 72 h** (antes 24): la pichanga se arma el viernes y se juega el domingo.
+    - Selector de **pack de voz** en la barra (`usePaquetesVoz`), antes de proyectar y también
+      en caliente una vez enlazado (`cambiarVoz` → `voz_paquete_id`); el visor recarga el pack
+      por Realtime. `<AvisosCronometro/>` aparece ahora en `/admin/marcadores/[id]/control`
+      también para un marcador de partido con `tiene_avisos`, que es donde se afinan los hitos.
+  - Detalle de operación: al entrar un admin, Pichanga Control **baja sus jornadas de la nube y
+    abre la más reciente** si no hay ninguna activa en el dispositivo. Es lo que permite seguir
+    el domingo desde otro celular, pero sorprende si uno espera la pantalla de bienvenida: para
+    empezar de cero hay que crear una jornada nueva desde la pestaña Jornadas.
 
 - **Fase 9 (EN CURSO):** Utilitario **Marcador** de baloncesto independiente (no se asocia a
   eventos).

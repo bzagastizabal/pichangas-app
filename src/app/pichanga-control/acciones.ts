@@ -15,17 +15,30 @@ function nuevoSlug(): string {
   return crypto.randomUUID().replace(/-/g, '').slice(0, 12);
 }
 
+// Hitos candidatos, los mismos que usan los cronometros del club. Se quedan
+// solo los que caben en el partido: un aviso de "5 minutos" en un partido de
+// 5 minutos nunca sonaria (el reloj arranca EN 300 y el aviso se dispara al
+// CRUZAR el segundo hacia abajo).
+const HITOS = [300, 180, 120, 60, 30, 10];
+
 export async function crearMarcadorDeJornada(datos: {
   titulo: string;
   nombreLocal: string;
   nombreVisitante: string;
   duracionSeg: number;
   horasExpiracion?: number;
+  vozPaqueteId?: string | null;
 }): Promise<{ marcador?: MarcadorEnlazado; error?: string }> {
   const perfil = await requireAdmin();
   const slug = nuevoSlug();
   const totalSeg = Math.max(30, Math.round(datos.duracionSeg));
-  const horas = Math.max(1, Math.min(168, datos.horasExpiracion ?? 24));
+  // 72 h: la pichanga se arma el viernes y se juega el domingo.
+  const horas = Math.max(1, Math.min(168, datos.horasExpiracion ?? 72));
+  const paquete = datos.vozPaqueteId?.trim();
+  const voz_paquete_id =
+    paquete && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(paquete)
+      ? paquete
+      : null;
 
   const fila: Record<string, unknown> = {
     slug,
@@ -40,6 +53,15 @@ export async function crearMarcadorDeJornada(datos: {
     tiene_periodo: false, // ni cuartos: cada partido es uno
     es_cronometro: false,
     titulo: datos.titulo.slice(0, 60) || null,
+    // SQL 43: avisos de voz en un marcador de PARTIDO. Es lo que la gente
+    // escucha en la cancha ("faltan tres minutos", "treinta segundos", la
+    // cuenta final), y hasta ahora solo existia en el modo cronometro.
+    tiene_avisos: true,
+    avisos_seg: HITOS.filter((s) => s < totalSeg),
+    avisos_repetir: 2,
+    beep_desde_seg: 15,
+    voz_cuenta_desde: 9, // los packs traen c9...c1
+    voz_paquete_id,
     expira_en: new Date(Date.now() + horas * 3600 * 1000).toISOString(),
     creado_por: perfil.id,
   };
@@ -49,8 +71,15 @@ export async function crearMarcadorDeJornada(datos: {
 
   // Mismos respaldos que /admin/marcadores: si una migración opcional no corrió,
   // reintenta soltando ese grupo de columnas en vez de fallar.
-  const OPCIONALES = /tiene_(reloj_periodo|shot_clock|periodo)|es_cronometro|titulo/;
-  const GRUPOS = [['es_cronometro', 'titulo'], ['tiene_reloj_periodo', 'tiene_shot_clock', 'tiene_periodo']];
+  const OPCIONALES =
+    /tiene_(reloj_periodo|shot_clock|periodo|avisos)|es_cronometro|titulo|avisos_(seg|repetir)|beep_desde_seg|voz_cuenta_desde|voz_paquete_id/;
+  const GRUPOS = [
+    ['tiene_avisos'], // SQL 43
+    ['voz_paquete_id'], // SQL 37
+    ['avisos_seg', 'avisos_repetir', 'beep_desde_seg', 'voz_cuenta_desde'], // SQL 36
+    ['es_cronometro', 'titulo'], // SQL 35 / 32
+    ['tiene_reloj_periodo', 'tiene_shot_clock', 'tiene_periodo'], // SQL 22
+  ];
   const intento = { ...fila };
   for (const grupo of GRUPOS) {
     if (!error || !OPCIONALES.test(error.message)) break;

@@ -61,6 +61,7 @@ export async function crearMarcador(
       tiene_shot_clock: false,
       tiene_periodo: false,
       es_cronometro: true,
+      tiene_avisos: true,
       titulo,
       avisos_seg,
       avisos_repetir,
@@ -107,8 +108,9 @@ export async function crearMarcador(
   // grupo de columnas por vez, del más nuevo al más viejo, para no perder el
   // modo cronómetro solo porque falta la migración de los avisos.
   const REG_OPCIONALES =
-    /tiene_(reloj_periodo|shot_clock|periodo)|es_cronometro|titulo|avisos_(seg|repetir)|beep_desde_seg|voz_cuenta_desde|voz_paquete_id/;
+    /tiene_(reloj_periodo|shot_clock|periodo|avisos)|es_cronometro|titulo|avisos_(seg|repetir)|beep_desde_seg|voz_cuenta_desde|voz_paquete_id/;
   const GRUPOS_OPCIONALES: string[][] = [
+    ['tiene_avisos'],                                                       // SQL 43
     ['voz_paquete_id'],                                                     // SQL 37
     ['avisos_seg', 'avisos_repetir', 'beep_desde_seg', 'voz_cuenta_desde'], // SQL 36
     ['es_cronometro', 'titulo'],                                            // SQL 35 / 32

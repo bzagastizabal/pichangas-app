@@ -7,6 +7,7 @@ import { useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { BotonPantalla } from '@/components/BotonPantalla';
+import { usePaquetesVoz } from '@/components/usePaquetesVoz';
 import { useMantenerPantalla } from '@/lib/wake-lock';
 import {
   cerrarJornada,
@@ -458,7 +459,12 @@ function BarraEnlaces({
   onCerrar: () => void;
 }) {
   const [copiado, setCopiado] = useState<'publico' | 'marcador' | null>(null);
+  // Packs de voz (SQL 37): el marcador de la pichanga anuncia los hitos igual
+  // que un cronómetro, y la voz es media gracia del asunto.
+  const { paquetes } = usePaquetesVoz();
+  const [vozElegida, setVozElegida] = useState('');
   const enLaNube = sync.estado === 'guardado' || sync.estado === 'pendiente' || sync.estado === 'sincronizando';
+  const enlazado = enlace.estado !== 'sin_enlace';
 
   function copiar(url: string, cual: 'publico' | 'marcador') {
     void navigator.clipboard?.writeText(url).then(() => {
@@ -487,12 +493,37 @@ function BarraEnlaces({
         </BotonTactil>
       )}
 
+      {paquetes.length > 0 && (
+        <label
+          className="flex items-center gap-1 rounded-xl bg-white/5 px-2 py-1.5 text-xs text-zinc-300 ring-1 ring-white/15"
+          title="Voz de los avisos del marcador (3 min, 1 min, 30 s, cuenta final)"
+        >
+          <span aria-hidden>🎙</span>
+          <select
+            value={enlazado ? (enlace.vozPaqueteId ?? '') : vozElegida}
+            onChange={(e) => {
+              const v = e.target.value;
+              setVozElegida(v);
+              if (enlazado) enlace.cambiarVoz(v || null);
+            }}
+            className="max-w-[9rem] bg-transparent text-xs text-zinc-200 outline-none [&>option]:bg-zinc-900"
+          >
+            <option value="">Voz del sistema</option>
+            {paquetes.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.nombre}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
       {enlace.estado === 'sin_enlace' ? (
         <BotonTactil
           tono="zinc"
           className="px-3 py-2 text-xs"
-          titulo="Crea un marcador para proyectar el partido en la TV"
-          onClick={enlace.enlazar}
+          titulo="Crea un marcador para proyectar el partido en la TV, con los avisos de voz del cronómetro"
+          onClick={() => enlace.enlazar(vozElegida || null)}
         >
           {enlace.trabajando ? '⏳ Creando…' : '📺 Proyectar en la TV'}
         </BotonTactil>

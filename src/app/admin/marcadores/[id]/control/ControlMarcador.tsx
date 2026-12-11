@@ -625,6 +625,8 @@ export function ControlMarcador({ inicial }: { inicial: Marcador }) {
   const conShot: boolean = m.tiene_shot_clock ?? true;
   const conPeriodo: boolean = m.tiene_periodo ?? true;
   const esCronometro: boolean = m.es_cronometro ?? false;
+  // SQL 43: un marcador de partido puede tener los avisos del cronómetro.
+  const tieneAvisos: boolean = m.tiene_avisos ?? esCronometro;
 
   // --- Modo cronómetro: UI dedicada ---------------------------------------
   if (esCronometro) {
@@ -978,6 +980,13 @@ export function ControlMarcador({ inicial }: { inicial: Marcador }) {
           </div>
           <Boton tono="primario">Guardar</Boton>
         </form>
+
+        {/* Avisos de voz (SQL 36/43): solo si este marcador los tiene. */}
+        {tieneAvisos && (
+          <div className="rounded-2xl bg-tarjeta/70 backdrop-blur ring-1 ring-white/10 p-4">
+            <AvisosCronometro m={m} />
+          </div>
+        )}
 
         {/* Estilo del marcador (SQL 31) — fuente, color de puntos por equipo y fondo. */}
         <FormEstilo m={m} />

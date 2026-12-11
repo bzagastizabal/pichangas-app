@@ -350,6 +350,9 @@ export type Marcador = {
   voz_cuenta_desde: number | null;
   // Pack de voz elegido (SQL 37). null = voz sintetizada del sistema.
   voz_paquete_id: string | null;
+  // Avisos de voz tambien en modo partido (SQL 43). Puede llegar undefined si
+  // la migracion no corrio: ahi vale `es_cronometro`, el comportamiento viejo.
+  tiene_avisos?: boolean | null;
   // Efectos de sonido (SQL 40): contador monotónico + último efecto disparado.
   efecto_pulsos: number | null;
   efecto_actual: string | null;

@@ -206,3 +206,12 @@ export async function empujarMarcador(
   }
   return !error;
 }
+
+/** Cambia el pack de voz del marcador enlazado (null = voz del sistema). */
+export async function fijarVozMarcador(id: string, paqueteId: string | null): Promise<boolean> {
+  const { error } = await createClient()
+    .from('marcadores')
+    .update({ voz_paquete_id: paqueteId })
+    .eq('id', id);
+  return !error;
+}
