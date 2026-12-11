@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { getSesion } from '@/lib/auth';
 import { PichangaControl } from './PichangaControl';
 
 export const metadata: Metadata = {
@@ -8,8 +9,13 @@ export const metadata: Metadata = {
     'matriz de enfrentamientos y simulador de jornadas.',
 };
 
-// La vista es íntegramente de cliente: el estado vive en el navegador para que
-// funcione en la cancha sin cuenta y sin señal.
-export default function Page() {
-  return <PichangaControl />;
+// El tablero es íntegramente de cliente (el estado vive en el navegador para
+// que funcione en la cancha sin señal). Aquí solo se lee la sesión: si es un
+// admin, la jornada se respalda en Supabase y puede proyectarse y compartirse;
+// si no, la vista funciona igual pero solo en este dispositivo.
+export default async function Page() {
+  const { perfil } = await getSesion();
+  return (
+    <PichangaControl perfilId={perfil?.id ?? null} esAdmin={perfil?.rol === 'administrador'} />
+  );
 }

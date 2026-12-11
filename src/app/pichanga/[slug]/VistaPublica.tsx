@@ -1,0 +1,196 @@
+// Tablero de solo lectura para el grupo. Se suscribe a la fila de la jornada
+// (Realtime) y repinta cuando el organizador registra un resultado.
+'use client';
+
+import { useEffect, useState } from 'react';
+import Image from 'next/image';
+import Link from 'next/link';
+import { createClient } from '@/lib/supabase/client';
+import { formatearReloj, nombreDe, restanteMs } from '@/lib/pichanga-control/motor';
+import { aJornada, type FilaJornada } from '@/lib/pichanga-control/remoto';
+import { MODALIDADES, type Jornada } from '@/lib/pichanga-control/tipos';
+import {
+  PanelEstadisticas,
+  PanelHistorial,
+  PanelMatriz,
+  ResumenJornada,
+} from '@/app/pichanga-control/PanelesDatos';
+import {
+  PanelCola,
+  PanelLiguilla,
+  PanelSiguiente,
+} from '@/app/pichanga-control/PanelesRotacion';
+import { Chip, Panel } from '@/app/pichanga-control/piezas';
+import { useAhora } from '@/app/pichanga-control/usePichanga';
+
+type Pestana = 'matriz' | 'historial';
+
+export function VistaPublica({ inicial }: { inicial: Jornada }) {
+  const [j, setJ] = useState(inicial);
+  const [pestana, setPestana] = useState<Pestana>('historial');
+  const ahora = useAhora(j.reloj.corriendo ? 250 : 1000);
+
+  useEffect(() => {
+    const supabase = createClient();
+    const ch = supabase
+      .channel(`pichanga-publica:${inicial.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'pichanga_jornadas',
+          filter: `id=eq.${inicial.id}`,
+        },
+        (payload) => {
+          // `rev` sube en cada UPDATE (trigger de SQL 42): descarta atrasados.
+          const fila = payload.new as FilaJornada;
+          const nueva = aJornada(fila);
+          if (!nueva) return;
+          setJ((prev) => (fila.rev >= prev.revRemota ? nueva : prev));
+        },
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(ch);
+    };
+  }, [inicial.id]);
+
+  return (
+    <div className="min-h-full bg-[#060d1c] bg-[radial-gradient(ellipse_at_top,#132a52_0%,#070e1e_55%,#04080f_100%)] text-zinc-100">
+      <header className="sticky top-0 z-20 border-b border-white/10 bg-[#070e1e]/90 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-2">
+          <Image src="/cmt_insignia.png" alt="CMT" width={1500} height={1500} className="h-8 w-8" />
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate font-[family-name:var(--font-orbitron)] text-sm font-black uppercase tracking-wider text-orange-400">
+              {j.nombre}
+            </h1>
+            <p className="truncate text-[11px] text-zinc-400">
+              {MODALIDADES.find((m) => m.id === j.modalidad)?.nombre} · {j.equipos.length} equipos ·{' '}
+              {j.historial.length} partidos
+            </p>
+          </div>
+          <Chip tono={j.cerrada ? 'verde' : 'cielo'}>{j.cerrada ? 'Jornada cerrada' : 'En vivo'}</Chip>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-6xl space-y-4 px-4 py-4">
+        <PartidoEnVivo j={j} ahora={ahora} />
+
+        <div className="grid gap-4 lg:grid-cols-3">
+          <PanelSiguiente j={j} ahora={ahora} />
+          <PanelCola j={j} ahora={ahora} />
+          <PanelLiguilla j={j} />
+        </div>
+
+        {j.cerrada && <ResumenJornada j={j} ahora={ahora} />}
+
+        <PanelEstadisticas j={j} ahora={ahora} />
+
+        <nav className="flex gap-1.5">
+          {([
+            { id: 'historial', texto: '📜 Historial' },
+            { id: 'matriz', texto: '🔢 Matriz' },
+          ] as const).map((p) => (
+            <button
+              key={p.id}
+              onClick={() => setPestana(p.id)}
+              className={`rounded-full px-3 py-2 text-xs font-semibold ring-1 transition ${
+                pestana === p.id
+                  ? 'bg-orange-600 text-white ring-orange-400/60'
+                  : 'bg-white/5 text-zinc-300 ring-white/15'
+              }`}
+            >
+              {p.texto}
+            </button>
+          ))}
+        </nav>
+
+        {pestana === 'matriz' ? <PanelMatriz j={j} /> : <PanelHistorial j={j} />}
+      </main>
+
+      <footer className="mx-auto max-w-6xl space-y-1 px-4 pb-10 text-center text-[11px] text-zinc-600">
+        <p>Vista de solo lectura. La organiza el staff desde Pichanga Control.</p>
+        <Link href="/dashboard" className="underline">
+          CMT BasketBall Club
+        </Link>
+      </footer>
+    </div>
+  );
+}
+
+function PartidoEnVivo({ j, ahora }: { j: Jornada; ahora: number }) {
+  const cancha = j.cancha;
+  if (!cancha) {
+    return (
+      <Panel titulo="Partido actual" icono="🏀">
+        <p className="py-6 text-center text-sm text-zinc-400">
+          {j.cerrada ? 'La jornada terminó.' : 'Todavía no hay partido en cancha.'}
+        </p>
+      </Panel>
+    );
+  }
+  // El reloj se deriva del instante en que el organizador le dio play. Si su
+  // celular tiene la hora corrida, el valor se acota al rango del partido; el
+  // tiempo exacto al segundo vive en el marcador enlazado (/marcador/<slug>).
+  const restante = Math.min(j.reglas.duracionSeg * 1000, restanteMs(j, ahora));
+  const conMarcador = j.reglas.llevarMarcador;
+  return (
+    <Panel titulo={`Partido ${j.historial.length + 1}`} icono="🏀" extra={<Chip tono="zinc">{cancha.motivo}</Chip>}>
+      <div className="grid items-center gap-3 sm:grid-cols-[1fr_auto_1fr]">
+        <div className="order-first flex flex-col items-center sm:order-none sm:col-start-2 sm:row-start-1">
+          <p
+            className={`font-[family-name:var(--font-orbitron)] text-5xl font-black leading-none tabular-nums sm:text-6xl ${
+              restante === 0 ? 'text-red-500' : restante <= 60_000 ? 'text-red-400' : 'text-white'
+            }`}
+          >
+            {formatearReloj(restante)}
+          </p>
+          <p className="mt-1 text-[11px] text-zinc-500">
+            {j.reloj.corriendo ? 'jugando' : 'detenido'}
+          </p>
+        </div>
+        <Equipo
+          nombre={nombreDe(j, cancha.localId)}
+          puntos={j.puntosLocal}
+          conMarcador={conMarcador}
+          tono="naranja"
+          className="sm:col-start-1 sm:row-start-1"
+        />
+        <Equipo
+          nombre={nombreDe(j, cancha.visitanteId)}
+          puntos={j.puntosVisitante}
+          conMarcador={conMarcador}
+          tono="cielo"
+          className="sm:col-start-3 sm:row-start-1"
+        />
+      </div>
+    </Panel>
+  );
+}
+
+function Equipo({
+  nombre,
+  puntos,
+  conMarcador,
+  tono,
+  className,
+}: {
+  nombre: string;
+  puntos: number;
+  conMarcador: boolean;
+  tono: 'naranja' | 'cielo';
+  className?: string;
+}) {
+  const color = tono === 'naranja' ? 'text-orange-300' : 'text-sky-300';
+  return (
+    <div className={`rounded-2xl border border-white/10 bg-black/20 px-3 py-3 text-center ${className ?? ''}`}>
+      <p className={`truncate text-lg font-bold sm:text-xl ${color}`}>{nombre}</p>
+      {conMarcador && (
+        <p className="font-[family-name:var(--font-orbitron)] text-4xl font-black tabular-nums text-white sm:text-5xl">
+          {puntos}
+        </p>
+      )}
+    </div>
+  );
+}

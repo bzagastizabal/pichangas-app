@@ -13,6 +13,7 @@ import {
   estadisticas,
   iniciarJornada,
   liguilla,
+  nuevoSlug,
   registrarResultado,
 } from './motor';
 import {
@@ -273,6 +274,7 @@ export function jornadaDemo(op?: {
   return {
     ...r.jornada,
     id: `demo-${Math.random().toString(36).slice(2, 8)}`,
+    slug: nuevoSlug(),
     nombre: 'Jornada de demostración',
     esDemo: true,
     creadaMs: ahora,

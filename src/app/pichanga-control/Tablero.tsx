@@ -5,21 +5,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { desbloquearAudio, tocarBeep, tocarBocina } from '@/lib/audio-marcador';
 import {
-  ajustarReloj,
   fijarEnfrentamiento,
   finPorRegla,
   formatearReloj,
   nombreDe,
   partidoEmpezado,
   pausa,
-  play,
   registrarResultado,
-  reiniciarReloj,
   restanteMs,
   sumarPuntos,
 } from '@/lib/pichanga-control/motor';
 import type { CodigoDecision, Jornada, Lado } from '@/lib/pichanga-control/tipos';
 import { Avisos, BotonTactil, Chip, Panel, type Tono } from './piezas';
+import type { Enlace } from './useEnlaceMarcador';
 
 const ETIQUETA_CODIGO: Record<CodigoDecision, { texto: string; tono: Tono }> = {
   retorno: { texto: '🔁 Retorno obligatorio', tono: 'violeta' },
@@ -37,15 +35,18 @@ export function Tablero({
   ahora,
   sonido,
   modoTv,
+  enlace,
 }: {
   j: Jornada;
   aplicar: (f: (j: Jornada, nowMs: number) => Jornada) => void;
   ahora: number;
   sonido: boolean;
   modoTv: boolean;
+  enlace: Enlace;
 }) {
   const [empate, setEmpate] = useState<{ ganadorId: string | null; girando: boolean } | null>(null);
   const [cambiando, setCambiando] = useState(false);
+  const [editandoTiempo, setEditandoTiempo] = useState(false);
   const ultimoBeep = useRef(-1);
 
   const cancha = j.cancha;
@@ -105,7 +106,7 @@ export function Tablero({
 
   function alternarReloj() {
     void desbloquearAudio();
-    aplicar((x, now) => (x.reloj.corriendo ? pausa(x, now) : play(x, now)));
+    enlace.reloj.alternar();
   }
 
   function registrar(resultado: 'local' | 'visitante', monedaId?: string) {
@@ -153,6 +154,16 @@ export function Tablero({
           {cancha.sinDescanso && (
             <Chip tono="ambar" titulo="Alguien entra sin haber descansado">
               ⚠ Sin descanso
+            </Chip>
+          )}
+          {enlace.estado === 'ok' && (
+            <Chip tono="cielo" titulo="El partido se está proyectando en el marcador enlazado">
+              📺 En el marcador
+            </Chip>
+          )}
+          {enlace.estado === 'sin_conexion' && (
+            <Chip tono="ambar" titulo="No se pudo leer el marcador enlazado: el reloj corre solo aquí">
+              📺 Marcador sin conexión
             </Chip>
           )}
           {!empezado && !modoTv && (
@@ -205,27 +216,45 @@ export function Tablero({
               </BotonTactil>
               <BotonTactil
                 tono="zinc"
-                onClick={() => aplicar((x, now) => ajustarReloj(x, -30, now))}
+                onClick={() => enlace.reloj.ajustar(-30)}
                 className="px-3 py-2 text-xs"
               >
                 −30s
               </BotonTactil>
               <BotonTactil
                 tono="zinc"
-                onClick={() => aplicar((x, now) => ajustarReloj(x, 30, now))}
+                onClick={() => enlace.reloj.ajustar(30)}
                 className="px-3 py-2 text-xs"
               >
                 +30s
               </BotonTactil>
               <BotonTactil
                 tono="zinc"
-                onClick={() => aplicar((x) => reiniciarReloj(x))}
+                onClick={() => enlace.reloj.reiniciar()}
                 titulo="Reiniciar el reloj del partido"
                 className="px-3 py-2 text-xs"
               >
                 ↺
               </BotonTactil>
+              <BotonTactil
+                tono={editandoTiempo ? 'solido-ambar' : 'zinc'}
+                onClick={() => setEditandoTiempo((v) => !v)}
+                titulo="Escribir el tiempo exacto"
+                className="px-3 py-2 text-xs"
+              >
+                🕐
+              </BotonTactil>
             </div>
+          )}
+          {editandoTiempo && !modoTv && (
+            <FijarTiempo
+              restanteMs={restante}
+              onFijar={(ms) => {
+                enlace.reloj.fijar(ms);
+                setEditandoTiempo(false);
+              }}
+              onCerrar={() => setEditandoTiempo(false)}
+            />
           )}
         </div>
 
@@ -473,6 +502,63 @@ function CambioManual({
           Cancelar
         </BotonTactil>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Tiempo exacto en minutos y segundos. El dock del marcador tiene su propio
+ * <FormTotal/>, pero el organizador opera desde aquí: pedirle que abra otra
+ * pantalla para corregir un reloj mal arrancado no tiene sentido.
+ */
+function FijarTiempo({
+  restanteMs,
+  onFijar,
+  onCerrar,
+}: {
+  restanteMs: number;
+  onFijar: (ms: number) => void;
+  onCerrar: () => void;
+}) {
+  const totalSeg = Math.ceil(restanteMs / 1000);
+  const [min, setMin] = useState(String(Math.floor(totalSeg / 60)));
+  const [seg, setSeg] = useState(String(totalSeg % 60));
+
+  function fijar() {
+    const m = Math.max(0, Math.min(99, parseInt(min, 10) || 0));
+    const s = Math.max(0, Math.min(59, parseInt(seg, 10) || 0));
+    onFijar((m * 60 + s) * 1000);
+  }
+
+  return (
+    <div className="mt-2 flex select-text items-center gap-1 rounded-xl bg-black/40 p-2 ring-1 ring-white/10">
+      <input
+        type="number"
+        inputMode="numeric"
+        min={0}
+        max={99}
+        value={min}
+        onChange={(e) => setMin(e.target.value)}
+        aria-label="Minutos"
+        className="w-14 rounded-lg bg-white/5 px-2 py-1 text-center text-sm tabular-nums text-white ring-1 ring-white/15"
+      />
+      <span className="text-zinc-400">:</span>
+      <input
+        type="number"
+        inputMode="numeric"
+        min={0}
+        max={59}
+        value={seg}
+        onChange={(e) => setSeg(e.target.value)}
+        aria-label="Segundos"
+        className="w-14 rounded-lg bg-white/5 px-2 py-1 text-center text-sm tabular-nums text-white ring-1 ring-white/15"
+      />
+      <BotonTactil tono="solido-ambar" onClick={fijar} className="px-3 py-1.5 text-xs">
+        Fijar
+      </BotonTactil>
+      <button onClick={onCerrar} className="px-1 text-xs text-zinc-400" aria-label="Cerrar">
+        ✕
+      </button>
     </div>
   );
 }

@@ -6,6 +6,7 @@ import {
   deshacer,
   estadisticas,
   formatearDuracion,
+  liguilla,
   matrizCruces,
   nombreDe,
   puedeDeshacer,
@@ -208,9 +209,10 @@ export function PanelHistorial({
   aplicar,
 }: {
   j: Jornada;
-  aplicar: (f: (j: Jornada, nowMs: number) => Jornada) => void;
+  // Sin `aplicar` el panel es de solo lectura (vista pública).
+  aplicar?: (f: (j: Jornada, nowMs: number) => Jornada) => void;
 }) {
-  const puede = puedeDeshacer(j);
+  const puede = Boolean(aplicar) && puedeDeshacer(j);
   return (
     <Panel
       titulo="Historial"
@@ -222,7 +224,7 @@ export function PanelHistorial({
             <BotonTactil
               tono="ambar"
               className="px-3 py-1 text-xs"
-              onClick={() => aplicar((x) => deshacer(x))}
+              onClick={() => aplicar?.((x) => deshacer(x))}
               titulo="Deshacer el último resultado y restaurar el estado anterior"
             >
               ↩︎ Deshacer
@@ -298,5 +300,127 @@ export function PanelHistorial({
         </p>
       )}
     </Panel>
+  );
+}
+
+const MEDALLAS = ['🥇', '🥈', '🥉'];
+
+/**
+ * Resumen de cierre. Ordena por victorias, pero muestra también el porcentaje
+ * y la cantidad de partidos: en una pichanga donde el ganador se queda nadie
+ * juega lo mismo, y presentar la tabla como una clasificación limpia sería
+ * mentir. Si la brecha es grande, lo dice.
+ */
+export function ResumenJornada({ j, ahora }: { j: Jornada; ahora: number }) {
+  const filas = estadisticas(j, ahora);
+  const l = liguilla(j);
+  const jugados = filas.map((f) => f.jugados);
+  const brecha = jugados.length ? Math.max(...jugados) - Math.min(...jugados) : 0;
+  const conMarcador = j.historial.some((p) => p.conMarcador);
+
+  const tabla = [...filas].sort((a, b) => {
+    // El que todavía no jugó va al final: no "empata" con el que jugó y perdió.
+    if ((a.jugados === 0) !== (b.jugados === 0)) return a.jugados === 0 ? 1 : -1;
+    if (b.ganados !== a.ganados) return b.ganados - a.ganados;
+    const pa = a.jugados ? a.ganados / a.jugados : 0;
+    const pb = b.jugados ? b.ganados / b.jugados : 0;
+    if (pb !== pa) return pb - pa;
+    if (a.perdidos !== b.perdidos) return a.perdidos - b.perdidos;
+    const da = a.puntosFavor - a.puntosContra;
+    const db = b.puntosFavor - b.puntosContra;
+    if (db !== da) return db - da;
+    return a.equipo.orden - b.equipo.orden;
+  });
+
+  const fin = j.historial.at(-1)?.finMs ?? null;
+  const duracionSeg =
+    j.inicioMs != null ? Math.max(0, ((fin ?? ahora) - j.inicioMs) / 1000) : 0;
+  const tiempoJugado = j.historial.reduce((a, p) => a + p.duracionSeg, 0);
+
+  return (
+    <Panel titulo="Resumen de la jornada" icono="🏁">
+      <div className="grid gap-2 sm:grid-cols-4">
+        <Dato etiqueta="Partidos" valor={String(j.historial.length)} />
+        <Dato etiqueta="Equipos" valor={String(j.equipos.length)} />
+        <Dato
+          etiqueta="Cruces distintos"
+          valor={`${l.crucesJugados}/${l.crucesTotales}`}
+          nota={`${l.porcentaje}% de la liguilla`}
+        />
+        <Dato
+          etiqueta="Duración"
+          valor={formatearDuracion(duracionSeg)}
+          nota={`${formatearDuracion(tiempoJugado)} de juego`}
+        />
+      </div>
+
+      <div className="-mx-1 mt-4 overflow-x-auto px-1">
+        <table className="w-full min-w-[30rem] text-sm">
+          <thead>
+            <tr className="text-left text-[11px] uppercase tracking-wide text-zinc-500">
+              <th className="py-1 pr-2">#</th>
+              <th className="py-1 pr-2">Equipo</th>
+              <th className="py-1 pr-2 text-center">PJ</th>
+              <th className="py-1 pr-2 text-center">G</th>
+              <th className="py-1 pr-2 text-center">P</th>
+              <th className="py-1 pr-2 text-center">E</th>
+              <th className="py-1 pr-2 text-center">%</th>
+              {conMarcador && <th className="py-1 pr-2 text-center">Puntos</th>}
+              <th className="py-1 text-center">Cancha</th>
+            </tr>
+          </thead>
+          <tbody>
+            {tabla.map((f, i) => (
+              <tr key={f.equipo.id} className="border-t border-white/5">
+                <td className="py-1.5 pr-2 text-zinc-400">{MEDALLAS[i] ?? i + 1}</td>
+                <td className="py-1.5 pr-2 font-semibold">{f.equipo.nombre}</td>
+                <td className="py-1.5 pr-2 text-center tabular-nums text-zinc-300">{f.jugados}</td>
+                <td className="py-1.5 pr-2 text-center tabular-nums font-semibold text-emerald-300">
+                  {f.ganados}
+                </td>
+                <td className="py-1.5 pr-2 text-center tabular-nums text-zinc-400">{f.perdidos}</td>
+                <td className="py-1.5 pr-2 text-center tabular-nums text-zinc-400">
+                  {f.empatados}
+                </td>
+                <td className="py-1.5 pr-2 text-center tabular-nums text-zinc-300">
+                  {f.jugados ? Math.round((f.ganados / f.jugados) * 100) : 0}%
+                </td>
+                {conMarcador && (
+                  <td className="py-1.5 pr-2 text-center tabular-nums text-zinc-400">
+                    {f.puntosFavor}:{f.puntosContra}
+                  </td>
+                )}
+                <td className="py-1.5 text-center text-zinc-400">
+                  {formatearDuracion(f.tiempoCanchaSeg)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {brecha > 1 && (
+        <p className="mt-3 text-[11px] leading-relaxed text-amber-200/90">
+          Entre el que más jugó y el que menos hay {brecha} partidos de diferencia, así que esto no
+          es una clasificación justa: ordena por victorias y de ahí por porcentaje. En una pichanga
+          donde el ganador se queda, jugar más es consecuencia de ganar.
+        </p>
+      )}
+      {!conMarcador && (
+        <p className="mt-2 text-[11px] text-zinc-500">
+          No se llevó el marcador en esta jornada: solo se registró quién ganó.
+        </p>
+      )}
+    </Panel>
+  );
+}
+
+function Dato({ etiqueta, valor, nota }: { etiqueta: string; valor: string; nota?: string }) {
+  return (
+    <div className="rounded-xl border border-white/10 bg-black/20 px-3 py-2">
+      <p className="text-[10px] uppercase tracking-wide text-zinc-500">{etiqueta}</p>
+      <p className="font-[family-name:var(--font-orbitron)] text-xl font-bold text-white">{valor}</p>
+      {nota && <p className="text-[10px] text-zinc-400">{nota}</p>}
+    </div>
   );
 }

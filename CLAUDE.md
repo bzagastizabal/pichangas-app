@@ -221,6 +221,44 @@ decide si la pichanga se realiza o se cancela.)
   - Medido con 25 corridas por modalidad: liguilla cubierta **92% tradicional · 100% inteligente ·
     100% todos contra todos**; brecha de partidos por equipo **5.8 / 2.7 / 0**. La tradicional NO
     garantiza liguilla completa y la UI lo dice en vez de prometerlo.
+  - **SQL 42 — la jornada en base, con enlace público**: tabla `pichanga_jornadas`. Sigue siendo
+    LOCAL PRIMERO (en la cancha se cae la señal): localStorage es el almacén de trabajo y Supabase
+    el respaldo, el historial y el enlace. `estado jsonb` guarda la jornada entera tal como la
+    serializa el motor — nadie consulta los partidos por SQL, se leen completos para pintar el
+    tablero, así que un modelo relacional solo agregaría una capa de mapeo. Fuera del JSON se
+    promueven las columnas que hacen falta para listar y para RLS (`slug`, `nombre`, `iniciada`,
+    `cerrada`, `es_demo`, `creada_ms`, `actualizada_ms`). `id` es **text y lo pone el cliente**:
+    la jornada nace en el navegador, así el id local y el remoto son el mismo y sincronizar no
+    remapea nada. RLS: lectura pública (el enlace del grupo), escritura solo admin; trigger de
+    `rev` + tabla en `supabase_realtime`.
+    - Mezcla sin ambigüedad (`mezclar()` en lib/pichanga-control/remoto.ts): local con cambios sin
+      subir gana y se sube; local limpia y remota más nueva, se adopta la remota. `actualizadaMs`
+      vs `subidaMs` por jornada dicen si está sucia. Las demos no se suben.
+    - El chip de la cabecera dice en qué estado está (☁️ guardado / ⏳ por guardar / ⚠ falta la
+      migración / 📱 solo este equipo). Si SQL 42 no corrió, la vista funciona igual en local.
+  - **Vista pública `/pichanga/<slug>`**: solo lectura, sin sesión, con Realtime sobre la fila.
+    Muestra el partido en vivo, el siguiente para cada resultado, la cola con tiempos, la liguilla,
+    las estadísticas, la matriz y el historial — reutiliza los mismos paneles (a `PanelHistorial`
+    se le hizo `aplicar` opcional para apagar el deshacer). El reloj se deriva del `inicioMs` del
+    organizador y se acota al rango del partido: el tiempo exacto al segundo vive en el marcador.
+  - **Cronómetro enlazado al módulo Marcadores**: `📺 Proyectar en la TV` crea un `marcadores`
+    (reloj de periodo sí, shot clock y cuartos no, `titulo` = nombre de la jornada) y lo guarda en
+    `marcadorId`/`marcadorSlug`. Reparto para que no haya dos verdades:
+    - **nombres y puntos** van en un sentido, pichanga → marcador, con un efecto espejo que
+      empuja cuando cambian (y emite el evento fast para que el proyector no espere a la DB);
+    - **el reloj es compartido**: cada acción se aplica en local (el tablero tiene que funcionar
+      sin señal) y se manda a la RPC atómica `marcador_reloj`; y al revés, si alguien toca el
+      tiempo desde el dock del marcador o desde el link de operador, `useEnlaceMarcador` lo
+      **adopta** (tolerancia 1.5 s, con ventana de gracia de 1.5 s tras una acción local para que
+      la fila vieja que todavía viaja no pise al operador).
+    - Partido nuevo → `reset` del reloj del marcador (firma `historial.length|local|visitante`).
+    - `🕐` en el tablero escribe el tiempo exacto en mm:ss (`fijarRestante` + `ajuste` expresado
+      como delta, que es lo único que acepta la RPC). `ajustarReloj` ya no pausa: corregir el
+      tiempo a media pichanga no debe detener el partido, y así coincide con el marcador.
+  - **Cierre de jornada visible** (`🏁 Cerrar jornada` en la barra, antes enterrado en la pestaña
+    Jornadas) con `<ResumenJornada/>`: partidos, cruces distintos, duración y podio. Ordena por
+    victorias y de ahí por porcentaje, y si la brecha de partidos jugados es > 1 lo dice: en una
+    pichanga donde el ganador se queda, jugar más es consecuencia de ganar, no una clasificación.
 
 - **Fase 9 (EN CURSO):** Utilitario **Marcador** de baloncesto independiente (no se asocia a
   eventos).

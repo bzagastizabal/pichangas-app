@@ -152,8 +152,20 @@ export type Retorno = {
 
 export type Jornada = {
   id: string;
+  // Enlace público: /pichanga/<slug>. Se genera al crear, aunque la jornada
+  // todavía no se haya subido a la base.
+  slug: string;
   nombre: string;
   creadaMs: number;
+
+  // --- enlace con el módulo Marcadores (proyección en la TV) ---
+  marcadorId: string | null;
+  marcadorSlug: string | null;
+
+  // --- sincronización con Supabase (ver almacen/remoto) ---
+  actualizadaMs: number; // último cambio local
+  subidaMs: number; // valor de actualizadaMs que se subió con éxito (0 = nunca)
+  revRemota: number; // `rev` de la fila remota que conocemos
   inicioMs: number | null; // cuándo arrancó la jornada (base de las esperas)
   modalidad: Modalidad;
   reglas: Reglas;

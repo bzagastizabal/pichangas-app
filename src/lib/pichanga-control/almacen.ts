@@ -8,6 +8,7 @@
 // versión anterior del tipo, se rellena con valores por defecto en vez de
 // perder la jornada del domingo pasado.
 
+import { nuevoSlug } from './motor';
 import { REGLAS_POR_DEFECTO, type Jornada, type Modalidad, type Partido } from './tipos';
 
 export const CLAVE_ALMACEN = 'pichanga-control.v1';
@@ -49,7 +50,7 @@ function mapaNumeros(x: unknown): Record<string, number> {
   return out;
 }
 
-function normalizarJornada(bruto: unknown): Jornada | null {
+export function normalizarJornada(bruto: unknown): Jornada | null {
   if (!bruto || typeof bruto !== 'object') return null;
   const j = bruto as Record<string, unknown>;
   if (typeof j.id !== 'string' || !Array.isArray(j.equipos)) return null;
@@ -91,10 +92,17 @@ function normalizarJornada(bruto: unknown): Jornada | null {
       typeof reglasBrutas.llevarMarcador === 'boolean' ? reglasBrutas.llevarMarcador : true,
   };
   const ids = new Set(equipos.map((e) => e.id));
+  const creadaMs = num(j.creadaMs, Date.now());
   return {
     id: j.id,
+    slug: typeof j.slug === 'string' && j.slug.length > 0 ? j.slug : nuevoSlug(),
     nombre: texto(j.nombre, 'Jornada'),
-    creadaMs: num(j.creadaMs, Date.now()),
+    creadaMs,
+    marcadorId: typeof j.marcadorId === 'string' ? j.marcadorId : null,
+    marcadorSlug: typeof j.marcadorSlug === 'string' ? j.marcadorSlug : null,
+    actualizadaMs: num(j.actualizadaMs, creadaMs),
+    subidaMs: num(j.subidaMs, 0),
+    revRemota: num(j.revRemota, 0),
     inicioMs: typeof j.inicioMs === 'number' ? j.inicioMs : null,
     modalidad,
     reglas,

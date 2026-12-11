@@ -47,6 +47,14 @@ export function nuevoId(): string {
   return Math.random().toString(36).slice(2, 10);
 }
 
+/** Slug del enlace público: 12 hex (~48 bits), no adivinable. */
+export function nuevoSlug(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
+    return crypto.randomUUID().replace(/-/g, '').slice(0, 12);
+  }
+  return Math.random().toString(16).slice(2, 14).padEnd(12, '0');
+}
+
 function clavePar(a: string, b: string): string {
   return a < b ? `${a}|${b}` : `${b}|${a}`;
 }
@@ -172,10 +180,47 @@ export function reiniciarReloj(j: Jornada): Jornada {
 }
 
 export function ajustarReloj(j: Jornada, deltaSeg: number, nowMs: number): Jornada {
-  const base = pausa(j, nowMs);
+  // No pausa: corregir el tiempo a media pichanga no deberia detener el
+  // partido, y asi coincide con lo que hace el reloj del marcador enlazado
+  // (RPC marcador_reloj, accion 'ajuste').
   const tope = j.reglas.duracionSeg * 1000;
-  const nuevo = Math.min(tope, Math.max(0, base.reloj.restanteMs + deltaSeg * 1000));
-  return { ...base, reloj: { corriendo: false, inicioMs: null, restanteMs: nuevo } };
+  return fijarRestante(j, Math.min(tope, restanteMs(j, nowMs) + deltaSeg * 1000), nowMs);
+}
+
+/** Pone el reloj en un tiempo exacto conservando si corre o no. */
+export function fijarRestante(j: Jornada, ms: number, nowMs: number): Jornada {
+  const restante = Math.max(0, Math.round(ms));
+  return {
+    ...j,
+    reloj: {
+      corriendo: j.reloj.corriendo && restante > 0,
+      inicioMs: j.reloj.corriendo && restante > 0 ? nowMs : null,
+      restanteMs: restante,
+    },
+  };
+}
+
+/**
+ * Adopta el reloj de una fuente externa (el marcador enlazado, que tambien se
+ * puede operar desde su propio dock o desde el link de operador). Reancla el
+ * inicio a `nowMs` porque el `restanteMs` que llega ya esta calculado a ahora.
+ */
+export function adoptarReloj(
+  j: Jornada,
+  externo: { corriendo: boolean; restanteMs: number },
+  nowMs: number,
+): Jornada {
+  const restante = Math.max(0, Math.round(externo.restanteMs));
+  const corriendo = externo.corriendo && restante > 0;
+  return { ...j, reloj: { corriendo, inicioMs: corriendo ? nowMs : null, restanteMs: restante } };
+}
+
+/** Enlace con el modulo Marcadores: guarda (o borra) el marcador proyectado. */
+export function enlazarMarcador(
+  j: Jornada,
+  marcador: { id: string; slug: string } | null,
+): Jornada {
+  return { ...j, marcadorId: marcador?.id ?? null, marcadorSlug: marcador?.slug ?? null };
 }
 
 export function formatearReloj(ms: number): string {
@@ -203,8 +248,14 @@ export function crearJornada(opciones?: {
   const creadaMs = opciones?.creadaMs ?? Date.now();
   return {
     id: nuevoId(),
+    slug: nuevoSlug(),
     nombre: opciones?.nombre?.trim() || nombrePorFecha(creadaMs),
     creadaMs,
+    marcadorId: null,
+    marcadorSlug: null,
+    actualizadaMs: creadaMs,
+    subidaMs: 0,
+    revRemota: 0,
     inicioMs: null,
     modalidad: opciones?.modalidad ?? 'inteligente',
     reglas: { ...REGLAS_POR_DEFECTO, ...opciones?.reglas },

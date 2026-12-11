@@ -16,13 +16,14 @@ import {
 } from '@/lib/pichanga-control/motor';
 import { jornadaDemo } from '@/lib/pichanga-control/simulador';
 import { MODALIDADES, type Jornada } from '@/lib/pichanga-control/tipos';
-import { PanelEstadisticas, PanelHistorial, PanelMatriz } from './PanelesDatos';
+import { PanelEstadisticas, PanelHistorial, PanelMatriz, ResumenJornada } from './PanelesDatos';
 import { PanelCola, PanelLiguilla, PanelSiguiente } from './PanelesRotacion';
 import { PanelSimulador } from './PanelSimulador';
 import { RegistroEquipos } from './RegistroEquipos';
 import { Tablero } from './Tablero';
-import { BotonTactil, Chip, Panel } from './piezas';
-import { useAhora, usePichanga } from './usePichanga';
+import { BotonTactil, Chip, Panel, type Tono } from './piezas';
+import { useEnlaceMarcador, type Enlace } from './useEnlaceMarcador';
+import { useAhora, usePichanga, type Sync } from './usePichanga';
 
 type Pestana = 'matriz' | 'historial' | 'equipos' | 'simulador' | 'jornadas';
 
@@ -34,8 +35,18 @@ const PESTANAS: { id: Pestana; texto: string; icono: string }[] = [
   { id: 'jornadas', texto: 'Jornadas', icono: '🗂' },
 ];
 
-export function PichangaControl() {
-  const { listo, jornadas, jornada, aplicar, crear, importar, elegir, eliminar } = usePichanga();
+export function PichangaControl({
+  perfilId,
+  esAdmin,
+}: {
+  // Sin sesión de admin la vista funciona igual, solo que sin respaldo en la
+  // base ni enlace público: todo se queda en este navegador.
+  perfilId: string | null;
+  esAdmin: boolean;
+}) {
+  const { listo, sync, jornadas, jornada, aplicar, crear, importar, elegir, eliminar, sincronizar } =
+    usePichanga(esAdmin ? perfilId : null);
+  const enlace = useEnlaceMarcador({ j: jornada, aplicar });
   const [pestana, setPestana] = useState<Pestana>('matriz');
   const [sonido, setSonido] = useState(true);
   const [pantalla, setPantalla] = useState(true);
@@ -82,6 +93,7 @@ export function PichangaControl() {
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             {jornada?.esDemo && <Chip tono="ambar">DEMO</Chip>}
+            {!modoTv && <ChipSync sync={sync} onReintentar={sincronizar} />}
             <button
               onClick={() => setSonido((s) => !s)}
               title={sonido ? 'Silenciar la bocina y los beeps' : 'Activar sonido'}
@@ -146,6 +158,22 @@ export function PichangaControl() {
               </p>
             )}
 
+            {!modoTv && (
+              <BarraEnlaces
+                j={jornada}
+                enlace={enlace}
+                sync={sync}
+                puedeNube={esAdmin}
+                onCerrar={() => {
+                  if (window.confirm('¿Cerrar la jornada? Se queda en solo lectura con el resumen final.')) {
+                    aplicar((x, now) => cerrarJornada(x, now));
+                  }
+                }}
+              />
+            )}
+
+            {jornada.cerrada && !modoTv && <ResumenJornada j={jornada} ahora={ahora} />}
+
             <div className="grid gap-4 lg:grid-cols-3">
               <div className="lg:col-span-3">
                 <Tablero
@@ -154,6 +182,7 @@ export function PichangaControl() {
                   ahora={ahora}
                   sonido={sonido}
                   modoTv={modoTv}
+                  enlace={enlace}
                 />
               </div>
               <PanelSiguiente j={jornada} ahora={ahora} />
@@ -205,7 +234,10 @@ export function PichangaControl() {
 
       {!modoTv && (
         <footer className="mx-auto max-w-6xl px-4 pb-10 text-center text-[11px] text-zinc-600">
-          Todo se guarda en este dispositivo (sin cuenta y sin internet). CMT BasketBall Club.
+          {['guardado', 'pendiente', 'sincronizando'].includes(sync.estado)
+            ? 'Se opera en este dispositivo y se respalda en la nube. Funciona sin señal.'
+            : 'Todo se guarda en este dispositivo (sin cuenta y sin internet).'}{' '}
+          CMT BasketBall Club.
         </footer>
       )}
     </div>
@@ -379,5 +411,129 @@ function PanelJornadas({
         })}
       </ul>
     </Panel>
+  );
+}
+
+const TEXTO_SYNC: Record<Sync['estado'], { texto: string; tono: Tono; titulo: string }> = {
+  apagado: { texto: '📱 Solo este equipo', tono: 'zinc', titulo: 'Sin sesión de administrador: la jornada se guarda solo en este navegador.' },
+  sincronizando: { texto: '⏳ Guardando…', tono: 'cielo', titulo: 'Subiendo la jornada a la nube.' },
+  guardado: { texto: '☁️ Guardado', tono: 'verde', titulo: 'La jornada está respaldada en la nube.' },
+  pendiente: { texto: '⏳ Por guardar', tono: 'cielo', titulo: 'Hay cambios por subir.' },
+  sin_tabla: { texto: '⚠ Falta la migración', tono: 'ambar', titulo: 'Falta correr supabase/sql/42_pichanga_jornadas.sql. Mientras tanto todo se guarda en este navegador.' },
+  sin_permiso: { texto: '⚠ Sin permiso', tono: 'ambar', titulo: 'Solo un administrador puede guardar jornadas en la nube.' },
+  error: { texto: '⚠ Sin conexión', tono: 'rojo', titulo: 'No se pudo guardar en la nube. Se reintenta al tocar.' },
+};
+
+function ChipSync({ sync, onReintentar }: { sync: Sync; onReintentar: () => void }) {
+  const t = TEXTO_SYNC[sync.estado];
+  const reintentable = sync.estado === 'error';
+  return (
+    <button
+      onClick={reintentable ? onReintentar : undefined}
+      title={sync.detalle ? `${t.titulo}\n${sync.detalle}` : t.titulo}
+      className={reintentable ? 'cursor-pointer' : 'cursor-default'}
+    >
+      <Chip tono={t.tono}>{t.texto}</Chip>
+    </button>
+  );
+}
+
+/**
+ * Compartir con el grupo (enlace público de solo lectura), proyectar en la TV
+ * (marcador enlazado) y cerrar la jornada. Antes el cierre estaba enterrado en
+ * la pestaña de jornadas, que es el último sitio donde uno lo busca.
+ */
+function BarraEnlaces({
+  j,
+  enlace,
+  sync,
+  puedeNube,
+  onCerrar,
+}: {
+  j: Jornada;
+  enlace: Enlace;
+  sync: Sync;
+  puedeNube: boolean;
+  onCerrar: () => void;
+}) {
+  const [copiado, setCopiado] = useState<'publico' | 'marcador' | null>(null);
+  const enLaNube = sync.estado === 'guardado' || sync.estado === 'pendiente' || sync.estado === 'sincronizando';
+
+  function copiar(url: string, cual: 'publico' | 'marcador') {
+    void navigator.clipboard?.writeText(url).then(() => {
+      setCopiado(cual);
+      window.setTimeout(() => setCopiado(null), 2000);
+    });
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-black/20 px-3 py-2">
+      {puedeNube && !j.esDemo && (
+        <BotonTactil
+          tono="zinc"
+          className="px-3 py-2 text-xs"
+          // Sin la jornada en la base el enlace daría 404: mejor que el botón
+          // no se pueda tocar y diga por qué, a que copie algo roto.
+          disabled={!enLaNube}
+          titulo={
+            enLaNube
+              ? 'Copia el enlace de solo lectura para el grupo de WhatsApp'
+              : 'El enlace necesita la jornada guardada en la nube (falta correr supabase/sql/42_pichanga_jornadas.sql)'
+          }
+          onClick={() => copiar(`${window.location.origin}/pichanga/${j.slug}`, 'publico')}
+        >
+          {copiado === 'publico' ? '✓ Enlace copiado' : '🔗 Compartir con el grupo'}
+        </BotonTactil>
+      )}
+
+      {enlace.estado === 'sin_enlace' ? (
+        <BotonTactil
+          tono="zinc"
+          className="px-3 py-2 text-xs"
+          titulo="Crea un marcador para proyectar el partido en la TV"
+          onClick={enlace.enlazar}
+        >
+          {enlace.trabajando ? '⏳ Creando…' : '📺 Proyectar en la TV'}
+        </BotonTactil>
+      ) : (
+        <>
+          <Link
+            href={`/marcador/${enlace.slug}`}
+            target="_blank"
+            className="rounded-xl bg-sky-600/20 px-3 py-2 text-xs font-semibold text-sky-200 ring-1 ring-sky-400/40"
+          >
+            📺 Abrir el marcador
+          </Link>
+          <BotonTactil
+            tono="zinc"
+            className="px-3 py-2 text-xs"
+            onClick={() => copiar(`${window.location.origin}/marcador/${enlace.slug}`, 'marcador')}
+          >
+            {copiado === 'marcador' ? '✓ Copiado' : 'Copiar enlace'}
+          </BotonTactil>
+          <button
+            onClick={enlace.desenlazar}
+            title="Dejar de proyectar (el marcador queda en /admin/marcadores)"
+            className="text-xs text-zinc-500 underline"
+          >
+            quitar
+          </button>
+        </>
+      )}
+
+      {!j.cerrada && (
+        <BotonTactil tono="ambar" className="ml-auto px-3 py-2 text-xs" onClick={onCerrar}>
+          🏁 Cerrar jornada
+        </BotonTactil>
+      )}
+
+      {enlace.error && <p className="w-full text-[11px] text-red-300">{enlace.error}</p>}
+      {enlace.estado === 'sin_conexion' && (
+        <p className="w-full text-[11px] text-amber-200/90">
+          El marcador enlazado no responde (puede haber expirado en /admin/marcadores). El reloj
+          sigue funcionando aquí.
+        </p>
+      )}
+    </div>
   );
 }
