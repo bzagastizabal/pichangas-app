@@ -1,0 +1,1167 @@
+// src/lib/pichanga-control/motor.ts
+// Motor de rotación de la pichanga. Funciones PURAS: reciben la jornada y el
+// instante (`nowMs`) y devuelven una jornada nueva. Nada de React, nada de
+// Date.now() adentro — así el simulador puede correr una jornada completa en
+// milisegundos y las pruebas (scripts/probar-rotacion.ts) son deterministas.
+//
+// Invariantes que sostienen todo el módulo:
+//  - El estado es JSON serializable (se persiste tal cual).
+//  - Nunca se muta: cada transición clona lo que cambia.
+//  - `cola` NO contiene a los equipos que están en cancha ni al que descansa
+//    con retorno pendiente (ese vive en `retorno`).
+//  - `victoriasEnCancha` se reinicia al SALIR de la cancha (es la racha de la
+//    regla 4); `rachaVictorias` es la racha real de victorias del equipo.
+
+import {
+  DESCANSOS_OBLIGATORIOS,
+  EQUIPOS_CON_TOPE_SEGUIDOS,
+  LIMITE_PARTIDOS_SEGUIDOS,
+  LIMITE_VICTORIAS,
+  MINIMO_EQUIPOS,
+  MAX_DESHACER,
+  REGLAS_POR_DEFECTO,
+  type CodigoDecision,
+  type Enfrentamiento,
+  type Equipo,
+  type EstadisticaEquipo,
+  type Instantanea,
+  type Jornada,
+  type Lado,
+  type Liguilla,
+  type Matriz,
+  type Modalidad,
+  type MotivoFin,
+  type Partido,
+  type Reglas,
+  type Reloj,
+  type Resultado,
+  type Retorno,
+} from './tipos';
+
+// ---- utilidades -----------------------------------------------------------
+
+export function nuevoId(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
+    return crypto.randomUUID().slice(0, 8);
+  }
+  return Math.random().toString(36).slice(2, 10);
+}
+
+function clavePar(a: string, b: string): string {
+  return a < b ? `${a}|${b}` : `${b}|${a}`;
+}
+
+/** Veces que se enfrentó cada par, indexado por clave normalizada. */
+export function contarCruces(historial: Partido[]): Record<string, number> {
+  const m: Record<string, number> = {};
+  for (const p of historial) {
+    const k = clavePar(p.localId, p.visitanteId);
+    m[k] = (m[k] ?? 0) + 1;
+  }
+  return m;
+}
+
+export function vecesEntre(
+  cruces: Record<string, number>,
+  a: string,
+  b: string,
+): number {
+  return cruces[clavePar(a, b)] ?? 0;
+}
+
+export function jugadosPorEquipo(historial: Partido[]): Record<string, number> {
+  const m: Record<string, number> = {};
+  for (const p of historial) {
+    m[p.localId] = (m[p.localId] ?? 0) + 1;
+    m[p.visitanteId] = (m[p.visitanteId] ?? 0) + 1;
+  }
+  return m;
+}
+
+/**
+ * Regla 7: con EXACTAMENTE 3 equipos nadie juega mas de 2 partidos seguidos.
+ * Devuelve el tope o null si no aplica (4+ equipos: la cola ya lo evita).
+ */
+export function topePartidosSeguidos(cantidadEquipos: number): number | null {
+  return cantidadEquipos === EQUIPOS_CON_TOPE_SEGUIDOS ? LIMITE_PARTIDOS_SEGUIDOS : null;
+}
+
+/** Partidos consecutivos que jugo el equipo, contando desde el ultimo. */
+export function partidosSeguidos(historial: Partido[], id: string): number {
+  let n = 0;
+  for (let i = historial.length - 1; i >= 0; i--) {
+    const p = historial[i];
+    if (p.localId === id || p.visitanteId === id) n++;
+    else break;
+  }
+  return n;
+}
+
+/** 1 si el equipo jugó el partido inmediatamente anterior. */
+function jugoElUltimo(historial: Partido[], id: string): number {
+  return partidosSeguidos(historial, id) >= 1 ? 1 : 0;
+}
+
+export function equipoPorId(j: Jornada, id: string): Equipo | null {
+  return j.equipos.find((e) => e.id === id) ?? null;
+}
+
+export function nombreDe(j: Jornada, id: string): string {
+  return equipoPorId(j, id)?.nombre ?? '¿?';
+}
+
+function ordenDe(j: Jornada, id: string): number {
+  return equipoPorId(j, id)?.orden ?? 999;
+}
+
+/** Espera acumulada + la que corre ahora mismo, en segundos. */
+export function esperaSeg(j: Jornada, id: string, nowMs: number): number {
+  const acum = j.esperaAcumSeg[id] ?? 0;
+  const desde = j.esperaDesdeMs[id];
+  if (desde == null) return acum;
+  return acum + Math.max(0, (nowMs - desde) / 1000);
+}
+
+/** Compara dos claves lexicográficas (menor = mejor). */
+function menorClave(a: number[], b: number[]): boolean {
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i] ?? 0;
+    const y = b[i] ?? 0;
+    if (x !== y) return x < y;
+  }
+  return false;
+}
+
+// ---- reloj ----------------------------------------------------------------
+
+export function relojNuevo(duracionSeg: number): Reloj {
+  return { corriendo: false, inicioMs: null, restanteMs: Math.max(0, duracionSeg) * 1000 };
+}
+
+export function restanteMs(j: Jornada, nowMs: number): number {
+  const r = j.reloj;
+  if (!r.corriendo || r.inicioMs == null) return Math.max(0, r.restanteMs);
+  return Math.max(0, r.restanteMs - (nowMs - r.inicioMs));
+}
+
+export function transcurridoSeg(j: Jornada, nowMs: number): number {
+  const total = j.reglas.duracionSeg * 1000;
+  return Math.max(0, Math.round((total - restanteMs(j, nowMs)) / 1000));
+}
+
+/** ¿Este partido ya arrancó? (reloj tocado o puntos anotados) */
+export function partidoEmpezado(j: Jornada, nowMs: number): boolean {
+  if (j.puntosLocal > 0 || j.puntosVisitante > 0) return true;
+  if (j.reloj.corriendo) return true;
+  return restanteMs(j, nowMs) < j.reglas.duracionSeg * 1000;
+}
+
+export function play(j: Jornada, nowMs: number): Jornada {
+  if (!j.cancha || j.cerrada || j.reloj.corriendo) return j;
+  if (restanteMs(j, nowMs) <= 0) return j;
+  return { ...j, reloj: { corriendo: true, inicioMs: nowMs, restanteMs: j.reloj.restanteMs } };
+}
+
+export function pausa(j: Jornada, nowMs: number): Jornada {
+  if (!j.reloj.corriendo) return j;
+  return { ...j, reloj: { corriendo: false, inicioMs: null, restanteMs: restanteMs(j, nowMs) } };
+}
+
+export function reiniciarReloj(j: Jornada): Jornada {
+  return { ...j, reloj: relojNuevo(j.reglas.duracionSeg) };
+}
+
+export function ajustarReloj(j: Jornada, deltaSeg: number, nowMs: number): Jornada {
+  const base = pausa(j, nowMs);
+  const tope = j.reglas.duracionSeg * 1000;
+  const nuevo = Math.min(tope, Math.max(0, base.reloj.restanteMs + deltaSeg * 1000));
+  return { ...base, reloj: { corriendo: false, inicioMs: null, restanteMs: nuevo } };
+}
+
+export function formatearReloj(ms: number): string {
+  const s = Math.ceil(Math.max(0, ms) / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+export function formatearDuracion(seg: number): string {
+  const s = Math.max(0, Math.round(seg));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${String(s % 60).padStart(2, '0')}s`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+}
+
+// ---- alta de la jornada y de los equipos ---------------------------------
+
+export function crearJornada(opciones?: {
+  nombre?: string;
+  modalidad?: Modalidad;
+  reglas?: Partial<Reglas>;
+  esDemo?: boolean;
+  creadaMs?: number;
+}): Jornada {
+  const creadaMs = opciones?.creadaMs ?? Date.now();
+  return {
+    id: nuevoId(),
+    nombre: opciones?.nombre?.trim() || nombrePorFecha(creadaMs),
+    creadaMs,
+    inicioMs: null,
+    modalidad: opciones?.modalidad ?? 'inteligente',
+    reglas: { ...REGLAS_POR_DEFECTO, ...opciones?.reglas },
+    esDemo: opciones?.esDemo ?? false,
+    iniciada: false,
+    cerrada: false,
+    equipos: [],
+    historial: [],
+    cancha: null,
+    puntosLocal: 0,
+    puntosVisitante: 0,
+    reloj: relojNuevo(opciones?.reglas?.duracionSeg ?? REGLAS_POR_DEFECTO.duracionSeg),
+    cola: [],
+    retorno: null,
+    victoriasEnCancha: {},
+    rachaVictorias: {},
+    esperaDesdeMs: {},
+    esperaAcumSeg: {},
+    canchaAcumSeg: {},
+    ingresos: {},
+    pila: [],
+  };
+}
+
+function nombrePorFecha(ms: number): string {
+  const d = new Date(ms);
+  return `Pichanga del ${d.toLocaleDateString('es-PE', { day: '2-digit', month: 'short' })}`;
+}
+
+/** Devuelve el error de validación o null si el nombre sirve. */
+export function validarNombreEquipo(j: Jornada, nombre: string, idActual?: string): string | null {
+  const n = nombre.trim();
+  if (n.length === 0) return 'Escribe el nombre del equipo.';
+  if (n.length > 28) return 'Máximo 28 caracteres.';
+  const repetido = j.equipos.some(
+    (e) => e.id !== idActual && e.nombre.toLocaleLowerCase('es') === n.toLocaleLowerCase('es'),
+  );
+  if (repetido) return 'Ya hay un equipo con ese nombre.';
+  return null;
+}
+
+/**
+ * Agrega un equipo. Antes de iniciar se limita a la lista; con la jornada en
+ * curso lo mete al final de la cola (equipo que llegó tarde: pasa seguido los
+ * domingos y dejarlo fuera obligaría a reiniciar la jornada).
+ */
+export function agregarEquipo(j: Jornada, nombre: string, nowMs: number): Jornada {
+  if (validarNombreEquipo(j, nombre)) return j;
+  const equipo: Equipo = {
+    id: nuevoId(),
+    nombre: nombre.trim(),
+    orden: j.equipos.length + 1,
+  };
+  const base: Jornada = {
+    ...j,
+    equipos: [...j.equipos, equipo],
+    victoriasEnCancha: { ...j.victoriasEnCancha, [equipo.id]: 0 },
+    rachaVictorias: { ...j.rachaVictorias, [equipo.id]: 0 },
+    esperaAcumSeg: { ...j.esperaAcumSeg, [equipo.id]: 0 },
+    canchaAcumSeg: { ...j.canchaAcumSeg, [equipo.id]: 0 },
+    ingresos: { ...j.ingresos, [equipo.id]: 0 },
+    esperaDesdeMs: { ...j.esperaDesdeMs, [equipo.id]: j.iniciada ? nowMs : null },
+  };
+  if (!j.iniciada) return base;
+  const conCola: Jornada = { ...base, cola: [...base.cola, equipo.id] };
+  // Si la cancha estaba vacía por falta de equipos, ahora puede armarse.
+  return conCola.cancha ? conCola : conCanchaNueva(conCola, null, nowMs);
+}
+
+export function renombrarEquipo(j: Jornada, id: string, nombre: string): Jornada {
+  if (validarNombreEquipo(j, nombre, id)) return j;
+  return {
+    ...j,
+    equipos: j.equipos.map((e) => (e.id === id ? { ...e, nombre: nombre.trim() } : e)),
+  };
+}
+
+/** True si el equipo se puede quitar (no jugó y no está en cancha). */
+export function puedeQuitarEquipo(j: Jornada, id: string): boolean {
+  if (!j.iniciada) return true;
+  if (j.equipos.length <= MINIMO_EQUIPOS) return false;
+  if (j.cancha && (j.cancha.localId === id || j.cancha.visitanteId === id)) return false;
+  return !j.historial.some((p) => p.localId === id || p.visitanteId === id);
+}
+
+export function quitarEquipo(j: Jornada, id: string, nowMs: number): Jornada {
+  if (!puedeQuitarEquipo(j, id)) return j;
+  const equipos = j.equipos
+    .filter((e) => e.id !== id)
+    .map((e, i) => ({ ...e, orden: i + 1 }));
+  const base: Jornada = {
+    ...j,
+    equipos,
+    cola: j.cola.filter((x) => x !== id),
+    retorno: j.retorno?.equipoId === id ? null : j.retorno,
+  };
+  if (!j.iniciada || base.cancha) return base;
+  return conCanchaNueva(base, null, nowMs);
+}
+
+/** Corrige el orden de llegada (antes de iniciar). delta -1 = sube. */
+export function moverEquipo(j: Jornada, id: string, delta: number): Jornada {
+  if (j.iniciada) return j;
+  const i = j.equipos.findIndex((e) => e.id === id);
+  const destino = i + delta;
+  if (i < 0 || destino < 0 || destino >= j.equipos.length) return j;
+  const lista = [...j.equipos];
+  const [mov] = lista.splice(i, 1);
+  lista.splice(destino, 0, mov);
+  return { ...j, equipos: lista.map((e, k) => ({ ...e, orden: k + 1 })) };
+}
+
+export function renombrarJornada(j: Jornada, nombre: string): Jornada {
+  const n = nombre.trim();
+  return n ? { ...j, nombre: n } : j;
+}
+
+export function iniciarJornada(j: Jornada, nowMs: number): Jornada {
+  if (j.iniciada || j.equipos.length < MINIMO_EQUIPOS) return j;
+  const cero = Object.fromEntries(j.equipos.map((e) => [e.id, 0]));
+  const base: Jornada = {
+    ...j,
+    iniciada: true,
+    inicioMs: nowMs,
+    historial: [],
+    cola: j.equipos.map((e) => e.id), // regla 1: orden de llegada
+    retorno: null,
+    victoriasEnCancha: { ...cero },
+    rachaVictorias: { ...cero },
+    esperaAcumSeg: { ...cero },
+    canchaAcumSeg: { ...cero },
+    ingresos: { ...cero },
+    esperaDesdeMs: Object.fromEntries(j.equipos.map((e) => [e.id, nowMs])),
+    puntosLocal: 0,
+    puntosVisitante: 0,
+    reloj: relojNuevo(j.reglas.duracionSeg),
+    pila: [],
+  };
+  return conCanchaNueva(base, null, nowMs);
+}
+
+export function cerrarJornada(j: Jornada, nowMs: number): Jornada {
+  return { ...pausa(j, nowMs), cerrada: true };
+}
+
+export function reabrirJornada(j: Jornada): Jornada {
+  return { ...j, cerrada: false };
+}
+
+/** Borra resultados y vuelve a empezar con los mismos equipos. */
+export function reiniciarJornada(j: Jornada, nowMs: number): Jornada {
+  const limpia: Jornada = {
+    ...j,
+    iniciada: false,
+    cerrada: false,
+    inicioMs: null,
+    historial: [],
+    cancha: null,
+    cola: [],
+    retorno: null,
+    pila: [],
+  };
+  return iniciarJornada(limpia, nowMs);
+}
+
+export function cambiarModalidad(j: Jornada, modalidad: Modalidad, nowMs: number): Jornada {
+  if (j.modalidad === modalidad) return j;
+  const base: Jornada = { ...j, modalidad };
+  if (!j.iniciada || !j.cancha || partidoEmpezado(j, nowMs)) return base;
+  return recalcularCancha(base, nowMs);
+}
+
+export function fijarReglas(j: Jornada, reglas: Reglas, nowMs: number): Jornada {
+  const base: Jornada = { ...j, reglas };
+  if (partidoEmpezado(j, nowMs)) return base; // no toca un reloj en curso
+  return { ...base, reloj: relojNuevo(reglas.duracionSeg) };
+}
+
+// ---- marcador -------------------------------------------------------------
+
+export function sumarPuntos(j: Jornada, lado: Lado, n: number): Jornada {
+  if (!j.cancha || j.cerrada || !j.reglas.llevarMarcador) return j;
+  if (lado === 'local') {
+    return { ...j, puntosLocal: Math.max(0, j.puntosLocal + n) };
+  }
+  return { ...j, puntosVisitante: Math.max(0, j.puntosVisitante + n) };
+}
+
+export function reiniciarPuntos(j: Jornada): Jornada {
+  return { ...j, puntosLocal: 0, puntosVisitante: 0 };
+}
+
+/** Regla 2: 11 puntos o 6-0 cierran el partido antes del tiempo. */
+export function finPorRegla(j: Jornada): { motivo: MotivoFin; ganador: Lado } | null {
+  const { puntosObjetivo, diferenciaKo } = j.reglas;
+  if (!j.reglas.llevarMarcador) return null;
+  const pl = j.puntosLocal;
+  const pv = j.puntosVisitante;
+  if (diferenciaKo > 0 && pv === 0 && pl >= diferenciaKo) return { motivo: 'ko', ganador: 'local' };
+  if (diferenciaKo > 0 && pl === 0 && pv >= diferenciaKo) return { motivo: 'ko', ganador: 'visitante' };
+  if (pl >= puntosObjetivo && pl > pv) return { motivo: 'puntos', ganador: 'local' };
+  if (pv >= puntosObjetivo && pv > pl) return { motivo: 'puntos', ganador: 'visitante' };
+  return null;
+}
+
+export function puedeRegistrar(j: Jornada): boolean {
+  return Boolean(j.cancha) && j.iniciada && !j.cerrada;
+}
+
+// ---- selección del próximo enfrentamiento --------------------------------
+//
+// Prioridad (requisito 4.E):
+//   1. Retorno obligatorio del equipo que ganó dos consecutivas.
+//   2. Evitar cruces ya jugados mientras existan pendientes.
+//   3. Menos partidos jugados.
+//   4. Más tiempo esperando.
+//   5. Orden de llegada como desempate.
+
+function ordenarRetadores(
+  j: Jornada,
+  ids: string[],
+  cruces: Record<string, number>,
+  jugados: Record<string, number>,
+  nowMs: number,
+  contra?: string,
+): string[] {
+  const clave = (x: string): number[] => [
+    contra ? vecesEntre(cruces, contra, x) : 0,
+    jugoElUltimo(j.historial, x), // regla 6: primero los que descansaron
+    jugados[x] ?? 0,
+    -Math.round(esperaSeg(j, x, nowMs)),
+    ordenDe(j, x),
+  ];
+  return [...ids].sort((a, b) => (menorClave(clave(a), clave(b)) ? -1 : 1));
+}
+
+function mejorPar(
+  j: Jornada,
+  ids: string[],
+  cruces: Record<string, number>,
+  jugados: Record<string, number>,
+  nowMs: number,
+  soloPendientes: boolean,
+): [string, string] | null {
+  let mejor: [string, string] | null = null;
+  let mejorClave: number[] | null = null;
+  for (let i = 0; i < ids.length; i++) {
+    for (let k = i + 1; k < ids.length; k++) {
+      const a = ids[i];
+      const b = ids[k];
+      const v = vecesEntre(cruces, a, b);
+      if (soloPendientes && v > 0) continue;
+      const ja = jugados[a] ?? 0;
+      const jb = jugados[b] ?? 0;
+      const clave = [
+        v,
+        jugoElUltimo(j.historial, a) + jugoElUltimo(j.historial, b),
+        ja + jb,
+        Math.max(ja, jb),
+        -Math.round(esperaSeg(j, a, nowMs) + esperaSeg(j, b, nowMs)),
+        ordenDe(j, a) + ordenDe(j, b),
+        Math.min(ordenDe(j, a), ordenDe(j, b)),
+      ];
+      if (!mejorClave || menorClave(clave, mejorClave)) {
+        mejor = ordenDe(j, a) <= ordenDe(j, b) ? [a, b] : [b, a];
+        mejorClave = clave;
+      }
+    }
+  }
+  return mejor;
+}
+
+/**
+ * Elige el próximo enfrentamiento. `permanece` es el ganador que se quedó en
+ * cancha (null si la cancha está vacía). Devuelve null si no hay forma de
+ * armar un partido; el motivo queda explicado en los conflictos del tablero.
+ */
+export function seleccionar(
+  j: Jornada,
+  permanece: string | null,
+  nowMs: number,
+): Enfrentamiento | null {
+  const cruces = contarCruces(j.historial);
+  const jugados = jugadosPorEquipo(j.historial);
+  const vivos = new Set(j.equipos.map((e) => e.id));
+  const reglas: string[] = [];
+  const conflictos: string[] = [];
+  const nombre = (id: string) => nombreDe(j, id);
+
+  let topeAplicado = false;
+  const arma = (
+    localId: string,
+    visitanteId: string,
+    motivo: string,
+    codigo: CodigoDecision,
+    obligatorio = false,
+  ): Enfrentamiento => {
+    const v = vecesEntre(cruces, localId, visitanteId);
+    // Reglas 3 y 6: el ganador que se queda SÍ juega seguido (es su premio);
+    // cualquier otro que venga de jugar el partido anterior debería descansar.
+    const sinAire = [localId, visitanteId].filter(
+      (id) => id !== enCancha && jugoElUltimo(j.historial, id) === 1,
+    );
+    const avisos = [...conflictos];
+    if (sinAire.length > 0) {
+      avisos.push(
+        `${sinAire.map(nombre).join(' y ')} ${sinAire.length > 1 ? 'acaban' : 'acaba'} de jugar y ` +
+          `${sinAire.length > 1 ? 'les tocaría' : 'le tocaría'} descansar, pero con los equipos ` +
+          'disponibles no se puede armar el partido de otra forma sin repetir un cruce que falta.',
+      );
+    }
+    return {
+      localId,
+      visitanteId,
+      codigo,
+      topeAplicado,
+      sinDescanso: sinAire.length > 0,
+      obligatorio,
+      nuevoCruce: v === 0,
+      repeticiones: v,
+      motivo,
+      reglas: [...reglas],
+      conflictos: avisos,
+    };
+  };
+
+  // Equipos disponibles. `esperando` y `enCancha` se recortan abajo si la
+  // regla 7 obliga a que alguien descanse.
+  let esperando = j.cola.filter((id) => vivos.has(id));
+  let enCancha = permanece && vivos.has(permanece) ? permanece : null;
+  const r: Retorno | null = j.retorno && vivos.has(j.retorno.equipoId) ? j.retorno : null;
+
+  // --- 0. regla 7: con 3 equipos, nadie juega mas de 2 partidos seguidos ---
+  const tope = topePartidosSeguidos(j.equipos.length);
+  if (tope != null) {
+    const topados = j.equipos
+      .map((e) => e.id)
+      .filter((id) => id !== r?.equipoId && partidosSeguidos(j.historial, id) >= tope);
+    if (topados.length > 0) {
+      const quedan = esperando.filter((id) => !topados.includes(id));
+      const permTopado = enCancha != null && topados.includes(enCancha);
+      const disponibles =
+        quedan.length + (enCancha && !permTopado ? 1 : 0) + (r ? 1 : 0);
+      if (disponibles >= 2) {
+        if (permTopado && enCancha) {
+          conflictos.push(
+            `${nombre(enCancha)} ganó, pero ya jugó ${tope} partidos seguidos. Con tres equipos ` +
+              `nadie juega más de ${tope} veces corridas (regla 7), así que sale a descansar ` +
+              'aunque la regla 3 diría que se queda.',
+          );
+          enCancha = null;
+        }
+        for (const id of topados) {
+          if (id === permanece) continue;
+          reglas.push(
+            `${nombre(id)} descansa este partido: jugó ${tope} seguidos (tope con tres equipos).`,
+          );
+        }
+        esperando = quedan;
+        topeAplicado = true;
+      } else {
+        conflictos.push(
+          `No hay equipos suficientes para aplicar el tope de ${tope} partidos seguidos ` +
+            '(regla 7): se ignora para que la pichanga pueda continuar.',
+        );
+      }
+    }
+  }
+
+  // --- 1. retorno obligatorio (regla 5) ---
+  if (r) {
+    const disponiblesSinEl = esperando.length + (enCancha ? 1 : 0);
+    const descansoCumplido = r.descansos >= DESCANSOS_OBLIGATORIOS;
+    if (!descansoCumplido && disponiblesSinEl >= 2) {
+      reglas.push(
+        `${nombre(r.equipoId)} está descansando (ganó dos seguidas): vuelve contra el ganador de este partido.`,
+      );
+    } else {
+      if (!descansoCumplido) {
+        conflictos.push(
+          `No hay equipos suficientes para que ${nombre(r.equipoId)} descanse un partido completo ` +
+            `(regla 5: descansa uno y vuelve). Alternativa aplicada: entra ahora y su racha vuelve a cero.`,
+        );
+      }
+      let rival = enCancha;
+      if (rival) {
+        reglas.push(
+          `Retorno obligatorio: ${nombre(r.equipoId)} ganó dos consecutivas, descansó un partido y ` +
+            `vuelve contra el ganador (${nombre(rival)}).`,
+        );
+      } else if (esperando.length > 0) {
+        rival = esperando[0];
+        conflictos.push(
+          `El partido del descanso no dejó ganador, así que no hay "ganador" al que deba volver ` +
+            `${nombre(r.equipoId)} (regla 5 vs regla 6). Alternativa aplicada: entra contra ` +
+            `${nombre(rival)}, que tiene la prioridad de ingreso.`,
+        );
+      }
+      if (rival) {
+        return arma(
+          rival,
+          r.equipoId,
+          `Retorno obligatorio de ${nombre(r.equipoId)}`,
+          'retorno',
+          true,
+        );
+      }
+      conflictos.push(`No hay ningún rival disponible para ${nombre(r.equipoId)}.`);
+      return null;
+    }
+  }
+
+  // --- 2. el ganador se queda (reglas 3 y 4.D) ---
+  if (enCancha) {
+    if (esperando.length === 0) {
+      conflictos.push(
+        'No hay equipos disponibles para entrar. Agrega un equipo o registra el resultado para seguir.',
+      );
+      return null;
+    }
+    if (j.modalidad === 'inteligente') {
+      const nuevos = esperando.filter((x) => vecesEntre(cruces, enCancha, x) === 0);
+      if (nuevos.length > 0) {
+        reglas.push(`${nombre(enCancha)} se queda en cancha: ganó y le faltan cruces.`);
+        reglas.push(
+          'Entre los que esperan manda: cruce pendiente, menos partidos, más espera, orden de llegada.',
+        );
+        const x = ordenarRetadores(j, nuevos, cruces, jugados, nowMs)[0];
+        return arma(
+          enCancha,
+          x,
+          `Cruce nuevo: ${nombre(enCancha)} nunca jugó contra ${nombre(x)}`,
+          'cruce_nuevo',
+        );
+      }
+      const par = mejorPar(j, esperando, cruces, jugados, nowMs, true);
+      if (par) {
+        conflictos.push(
+          `${nombre(enCancha)} ya se enfrentó a todos los equipos que esperan: la regla 3 ` +
+            '("el ganador se queda") choca con la prioridad de no repetir cruces. Alternativa ' +
+            `aplicada: ${nombre(enCancha)} sale y entra el cruce pendiente ${nombre(par[0])} vs ${nombre(par[1])}.`,
+        );
+        return arma(par[0], par[1], 'Rotación para abrir un cruce que falta', 'rotacion_cruces');
+      }
+      reglas.push('Ya se jugaron todos los cruces posibles: se repite el menos jugado.');
+      const x = ordenarRetadores(j, esperando, cruces, jugados, nowMs, enCancha)[0];
+      return arma(enCancha, x, 'Se repite el cruce menos jugado', 'repeticion');
+    }
+    // Tradicional: cola pura (ya viene ordenada por salida, o sea por espera).
+    reglas.push('Pichanga tradicional: el ganador se queda y entra el siguiente de la cola.');
+    const x = esperando[0];
+    if (vecesEntre(cruces, enCancha, x) > 0) {
+      reglas.push(
+        'En esta modalidad los cruces repetidos están permitidos: manda la cola, no la liguilla.',
+      );
+    }
+    return arma(enCancha, x, `Entra ${nombre(x)}, el siguiente de la cola`, 'cola');
+  }
+
+  // --- 3. cancha vacía: hay que armar los dos lados ---
+  if (esperando.length < 2) {
+    conflictos.push('Hacen falta al menos dos equipos disponibles para armar un partido.');
+    return null;
+  }
+  if (j.modalidad === 'tradicional') {
+    reglas.push('Pichanga tradicional: entran los dos primeros de la cola (orden de llegada).');
+    return arma(esperando[0], esperando[1], 'Entran los dos primeros de la cola', 'cola');
+  }
+  const pendiente = mejorPar(j, esperando, cruces, jugados, nowMs, true);
+  if (pendiente) {
+    reglas.push('Se prioriza un cruce que todavía no se jugó.');
+    reglas.push('Desempate: menos partidos jugados, más tiempo esperando, orden de llegada.');
+    return arma(
+      pendiente[0],
+      pendiente[1],
+      `Cruce pendiente: ${nombre(pendiente[0])} nunca jugó contra ${nombre(pendiente[1])}`,
+      'par_pendiente',
+    );
+  }
+  const cualquiera = mejorPar(j, esperando, cruces, jugados, nowMs, false);
+  if (!cualquiera) {
+    conflictos.push('No se pudo armar ningún enfrentamiento con los equipos disponibles.');
+    return null;
+  }
+  conflictos.push(
+    'Ya se jugaron todos los cruces únicos posibles entre los equipos que esperan. ' +
+      'Alternativa aplicada: se repite el cruce menos jugado.',
+  );
+  return arma(cualquiera[0], cualquiera[1], 'Se repite el cruce menos jugado', 'repeticion');
+}
+
+// ---- transiciones ---------------------------------------------------------
+
+function sinPila(j: Jornada): Instantanea {
+  const { pila, ...resto } = j;
+  void pila; // la pila de deshacer no entra dentro de las instantáneas
+  return resto;
+}
+
+/**
+ * Estado del retorno después de mover equipos dentro/fuera de la cancha.
+ *  - Si el equipo que volvía ENTRA a la cancha, el retorno se consumió.
+ *  - Si un ajuste manual (o un cambio de modalidad) lo SACA de la cancha, se
+ *    le devuelve el retorno: la regla 5 le garantizó ese partido.
+ */
+function retornoTras(j: Jornada, dentro: string[], fuera: string[]): Retorno | null {
+  if (j.retorno) return dentro.includes(j.retorno.equipoId) ? null : j.retorno;
+  // En las propuestas de retorno el que vuelve siempre es el visitante.
+  if (j.cancha?.obligatorio && fuera.includes(j.cancha.visitanteId)) {
+    return { equipoId: j.cancha.visitanteId, descansos: DESCANSOS_OBLIGATORIOS };
+  }
+  return null;
+}
+
+/**
+ * Pide una propuesta al selector y hace la contabilidad de entrar/salir de la
+ * cancha (cola, esperas, ingresos). Si el selector decide rotar al ganador
+ * (modo inteligente), ese ganador vuelve a la cola aquí.
+ */
+function conCanchaNueva(j: Jornada, permanece: string | null, nowMs: number): Jornada {
+  const prop = seleccionar(j, permanece, nowMs);
+  if (!prop) {
+    const cola = permanece && !j.cola.includes(permanece) ? [...j.cola, permanece] : j.cola;
+    const esperaDesdeMs = { ...j.esperaDesdeMs };
+    if (permanece) esperaDesdeMs[permanece] = esperaDesdeMs[permanece] ?? nowMs;
+    return { ...j, cancha: null, cola, esperaDesdeMs };
+  }
+  const dentro = [prop.localId, prop.visitanteId];
+  const esperaDesdeMs = { ...j.esperaDesdeMs };
+  const esperaAcumSeg = { ...j.esperaAcumSeg };
+  const ingresos = { ...j.ingresos };
+  const victoriasEnCancha = { ...j.victoriasEnCancha };
+  let cola = j.cola.filter((id) => !dentro.includes(id));
+
+  // El ganador que el selector decidió sacar vuelve al final de la cola.
+  if (permanece && !dentro.includes(permanece)) {
+    cola = [...cola, permanece];
+    esperaDesdeMs[permanece] = nowMs;
+    victoriasEnCancha[permanece] = 0;
+  }
+  for (const id of dentro) {
+    if (id === permanece) continue; // ya estaba en cancha
+    const desde = esperaDesdeMs[id];
+    if (desde != null) {
+      esperaAcumSeg[id] = (esperaAcumSeg[id] ?? 0) + Math.max(0, (nowMs - desde) / 1000);
+    }
+    esperaDesdeMs[id] = null;
+    ingresos[id] = (ingresos[id] ?? 0) + 1;
+  }
+  return {
+    ...j,
+    cancha: prop,
+    cola,
+    retorno: retornoTras(j, dentro, []),
+    esperaDesdeMs,
+    esperaAcumSeg,
+    ingresos,
+    victoriasEnCancha,
+    puntosLocal: 0,
+    puntosVisitante: 0,
+    reloj: relojNuevo(j.reglas.duracionSeg),
+  };
+}
+
+/** Quién se quedó en cancha tras el último resultado (para recalcular). */
+function permaneceActual(j: Jornada): string | null {
+  const ult = j.historial[j.historial.length - 1];
+  if (!ult || !j.cancha) return null;
+  const g =
+    ult.resultado === 'local' ? ult.localId : ult.resultado === 'visitante' ? ult.visitanteId : null;
+  if (!g) return null;
+  return g === j.cancha.localId || g === j.cancha.visitanteId ? g : null;
+}
+
+/** Vuelve a pedir la propuesta para el partido que todavía no empezó. */
+export function recalcularCancha(j: Jornada, nowMs: number): Jornada {
+  if (!j.iniciada || !j.cancha) return j;
+  const perm = permaneceActual(j);
+  const fuera = [j.cancha.localId, j.cancha.visitanteId].filter((id) => id !== perm);
+  const esperaDesdeMs = { ...j.esperaDesdeMs };
+  const ingresos = { ...j.ingresos };
+  for (const id of fuera) {
+    esperaDesdeMs[id] = nowMs;
+    ingresos[id] = Math.max(0, (ingresos[id] ?? 0) - 1);
+  }
+  const base: Jornada = {
+    ...j,
+    cancha: null,
+    cola: [...fuera, ...j.cola.filter((id) => !fuera.includes(id))],
+    retorno: retornoTras(j, [], fuera),
+    esperaDesdeMs,
+    ingresos,
+  };
+  return conCanchaNueva(base, perm, nowMs);
+}
+
+/**
+ * Fija un enfrentamiento a mano (el organizador manda). Mantiene coherentes la
+ * cola y las esperas; si había un retorno obligatorio pendiente, se avisa y
+ * queda para el siguiente partido.
+ */
+export function fijarEnfrentamiento(
+  j: Jornada,
+  localId: string,
+  visitanteId: string,
+  nowMs: number,
+): Jornada {
+  if (!j.iniciada || j.cerrada || localId === visitanteId) return j;
+  const vivos = new Set(j.equipos.map((e) => e.id));
+  if (!vivos.has(localId) || !vivos.has(visitanteId)) return j;
+  const enCancha = j.cancha ? [j.cancha.localId, j.cancha.visitanteId] : [];
+  const salen = enCancha.filter((id) => id !== localId && id !== visitanteId);
+  const entran = [localId, visitanteId].filter((id) => !enCancha.includes(id));
+
+  const esperaDesdeMs = { ...j.esperaDesdeMs };
+  const esperaAcumSeg = { ...j.esperaAcumSeg };
+  const ingresos = { ...j.ingresos };
+  const victoriasEnCancha = { ...j.victoriasEnCancha };
+  for (const id of salen) {
+    esperaDesdeMs[id] = nowMs;
+    ingresos[id] = Math.max(0, (ingresos[id] ?? 0) - 1);
+    victoriasEnCancha[id] = 0;
+  }
+  for (const id of entran) {
+    const desde = esperaDesdeMs[id];
+    if (desde != null) {
+      esperaAcumSeg[id] = (esperaAcumSeg[id] ?? 0) + Math.max(0, (nowMs - desde) / 1000);
+    }
+    esperaDesdeMs[id] = null;
+    ingresos[id] = (ingresos[id] ?? 0) + 1;
+  }
+  const cruces = contarCruces(j.historial);
+  const v = vecesEntre(cruces, localId, visitanteId);
+  const retorno = retornoTras(j, [localId, visitanteId], salen);
+  const conflictos: string[] = [];
+  if (retorno && retorno.descansos >= DESCANSOS_OBLIGATORIOS) {
+    conflictos.push(
+      `${nombreDe(j, retorno.equipoId)} tenía el retorno obligatorio de la regla 5: ` +
+        'queda pendiente para el siguiente partido.',
+    );
+  }
+  const cancha: Enfrentamiento = {
+    localId,
+    visitanteId,
+    codigo: 'manual',
+    topeAplicado: false,
+    sinDescanso: [localId, visitanteId].some(
+      (id) => partidosSeguidos(j.historial, id) >= 1 && !enCancha.includes(id),
+    ),
+    obligatorio: false,
+    nuevoCruce: v === 0,
+    repeticiones: v,
+    motivo: 'Enfrentamiento fijado a mano',
+    reglas: ['Lo eligió el organizador, no el sistema.'],
+    conflictos,
+  };
+  return {
+    ...j,
+    cancha,
+    retorno,
+    cola: [...salen, ...j.cola.filter((id) => id !== localId && id !== visitanteId)],
+    esperaDesdeMs,
+    esperaAcumSeg,
+    ingresos,
+    victoriasEnCancha,
+    puntosLocal: 0,
+    puntosVisitante: 0,
+    reloj: relojNuevo(j.reglas.duracionSeg),
+  };
+}
+
+/**
+ * Registra el resultado del partido en cancha y deja armado el siguiente.
+ * No hace nada si no hay dos equipos asignados (requisito 7).
+ */
+export function registrarResultado(
+  j: Jornada,
+  opciones: { resultado: Resultado; monedaId?: string | null; motivoFin?: MotivoFin },
+  nowMs: number,
+): Jornada {
+  if (!puedeRegistrar(j) || !j.cancha) return j;
+  const { localId, visitanteId } = j.cancha;
+  const { resultado } = opciones;
+  const fin = finPorRegla(j);
+  const motivoFin: MotivoFin =
+    opciones.motivoFin ?? (fin ? fin.motivo : restanteMs(j, nowMs) <= 0 ? 'tiempo' : 'manual');
+  const monedaId =
+    resultado === 'empate'
+      ? opciones.monedaId === visitanteId
+        ? visitanteId
+        : localId
+      : null;
+
+  const conMarcador =
+    j.reglas.llevarMarcador && (j.puntosLocal > 0 || j.puntosVisitante > 0);
+  const partido: Partido = {
+    ...j.cancha,
+    numero: j.historial.length + 1,
+    puntosLocal: j.puntosLocal,
+    puntosVisitante: j.puntosVisitante,
+    conMarcador,
+    resultado,
+    motivoFin,
+    duracionSeg: transcurridoSeg(j, nowMs),
+    monedaId,
+    finMs: nowMs,
+  };
+  const instantanea = sinPila(pausa(j, nowMs));
+
+  const ganadorId =
+    resultado === 'local' ? localId : resultado === 'visitante' ? visitanteId : null;
+  const perdedorId = ganadorId ? (ganadorId === localId ? visitanteId : localId) : null;
+
+  const rachaVictorias = { ...j.rachaVictorias };
+  const victoriasEnCancha = { ...j.victoriasEnCancha };
+  const canchaAcumSeg = { ...j.canchaAcumSeg };
+  const esperaDesdeMs = { ...j.esperaDesdeMs };
+  canchaAcumSeg[localId] = (canchaAcumSeg[localId] ?? 0) + partido.duracionSeg;
+  canchaAcumSeg[visitanteId] = (canchaAcumSeg[visitanteId] ?? 0) + partido.duracionSeg;
+
+  // Regla 5 en curso: si el que descansa no jugó este partido, ya descansó uno.
+  let retorno: Retorno | null = j.retorno;
+  if (retorno) {
+    retorno =
+      retorno.equipoId === localId || retorno.equipoId === visitanteId
+        ? null // jugó: el retorno se consumió
+        : { ...retorno, descansos: retorno.descansos + 1 };
+  }
+
+  const salen: string[] = [];
+  let permanece: string | null = null;
+
+  if (!ganadorId || !perdedorId) {
+    // Regla 6: empate por tiempo — los dos descansan, la moneda da prioridad.
+    rachaVictorias[localId] = 0;
+    rachaVictorias[visitanteId] = 0;
+    victoriasEnCancha[localId] = 0;
+    victoriasEnCancha[visitanteId] = 0;
+    const primero = monedaId ?? localId;
+    const segundo = primero === localId ? visitanteId : localId;
+    salen.push(primero, segundo);
+  } else {
+    rachaVictorias[ganadorId] = (rachaVictorias[ganadorId] ?? 0) + 1;
+    rachaVictorias[perdedorId] = 0;
+    victoriasEnCancha[ganadorId] = (victoriasEnCancha[ganadorId] ?? 0) + 1;
+    victoriasEnCancha[perdedorId] = 0;
+    salen.push(perdedorId); // regla 3: el perdedor sale
+    const seguidas = victoriasEnCancha[ganadorId] ?? 0;
+    const vaciarCancha = j.modalidad === 'todos_contra_todos';
+    if (vaciarCancha) {
+      victoriasEnCancha[ganadorId] = 0;
+      salen.push(ganadorId);
+    } else if (seguidas >= LIMITE_VICTORIAS) {
+      // Regla 4 + 5: sale obligado y descansa un partido con retorno garantizado.
+      victoriasEnCancha[ganadorId] = 0;
+      if (retorno) {
+        // Defensivo: ya había uno descansando. El nuevo espera al frente.
+        salen.unshift(ganadorId);
+      } else {
+        retorno = { equipoId: ganadorId, descansos: 0 };
+      }
+    } else {
+      permanece = ganadorId;
+    }
+  }
+  for (const id of salen) esperaDesdeMs[id] = nowMs;
+
+  const base: Jornada = {
+    ...j,
+    historial: [...j.historial, partido],
+    cancha: null,
+    cola: [...j.cola.filter((id) => !salen.includes(id)), ...salen],
+    retorno,
+    rachaVictorias,
+    victoriasEnCancha,
+    canchaAcumSeg,
+    esperaDesdeMs,
+    puntosLocal: 0,
+    puntosVisitante: 0,
+    reloj: relojNuevo(j.reglas.duracionSeg),
+    pila: [...j.pila, instantanea].slice(-MAX_DESHACER),
+  };
+  return conCanchaNueva(base, permanece, nowMs);
+}
+
+export function puedeDeshacer(j: Jornada): boolean {
+  return j.pila.length > 0;
+}
+
+/** Deshace el último resultado restaurando el estado completo anterior. */
+export function deshacer(j: Jornada): Jornada {
+  const previa = j.pila[j.pila.length - 1];
+  if (!previa) return j;
+  return { ...previa, pila: j.pila.slice(0, -1) };
+}
+
+// ---- lecturas derivadas ---------------------------------------------------
+
+export type Prevision = {
+  etiqueta: string;
+  nota: string;
+  prop: Enfrentamiento | null;
+};
+
+/**
+ * Qué enfrentamiento recomienda el sistema DESPUÉS del partido en cancha,
+ * para cada resultado posible. Se calcula corriendo el motor sobre copias.
+ */
+export function previsiones(j: Jornada, nowMs: number): Prevision[] {
+  if (!j.cancha || !j.iniciada) return [];
+  const { localId, visitanteId } = j.cancha;
+  const sinHistoria: Jornada = { ...j, pila: [] };
+  const correr = (resultado: Resultado, monedaId?: string) =>
+    registrarResultado(sinHistoria, { resultado, monedaId, motivoFin: 'manual' }, nowMs).cancha;
+
+  const out: Prevision[] = [
+    {
+      etiqueta: `Si gana ${nombreDe(j, localId)}`,
+      nota: '',
+      prop: correr('local'),
+    },
+    {
+      etiqueta: `Si gana ${nombreDe(j, visitanteId)}`,
+      nota: '',
+      prop: correr('visitante'),
+    },
+  ];
+  const a = correr('empate', localId);
+  const b = correr('empate', visitanteId);
+  const mismo =
+    a && b && a.localId === b.localId && a.visitanteId === b.visitanteId;
+  if (mismo || !a || !b) {
+    out.push({
+      etiqueta: 'Si empatan',
+      nota: 'Los dos descansan (regla 6); la moneda solo decide la prioridad de ingreso.',
+      prop: a,
+    });
+  } else {
+    out.push({
+      etiqueta: `Si empatan y la moneda la gana ${nombreDe(j, localId)}`,
+      nota: 'Regla 6: los dos descansan.',
+      prop: a,
+    });
+    out.push({
+      etiqueta: `Si empatan y la moneda la gana ${nombreDe(j, visitanteId)}`,
+      nota: 'Regla 6: los dos descansan.',
+      prop: b,
+    });
+  }
+  return out;
+}
+
+export function estadisticas(j: Jornada, nowMs: number): EstadisticaEquipo[] {
+  const cruces = contarCruces(j.historial);
+  const tope = topePartidosSeguidos(j.equipos.length);
+  return j.equipos.map((equipo) => {
+    const id = equipo.id;
+    let ganados = 0;
+    let perdidos = 0;
+    let empatados = 0;
+    let jugados = 0;
+    let puntosFavor = 0;
+    let puntosContra = 0;
+    for (const p of j.historial) {
+      if (p.localId !== id && p.visitanteId !== id) continue;
+      jugados++;
+      if (p.conMarcador) {
+        const esLocal = p.localId === id;
+        puntosFavor += esLocal ? p.puntosLocal : p.puntosVisitante;
+        puntosContra += esLocal ? p.puntosVisitante : p.puntosLocal;
+      }
+      if (p.resultado === 'empate') empatados++;
+      else if (
+        (p.resultado === 'local' && p.localId === id) ||
+        (p.resultado === 'visitante' && p.visitanteId === id)
+      ) {
+        ganados++;
+      } else perdidos++;
+    }
+    const enCancha = Boolean(
+      j.cancha && (j.cancha.localId === id || j.cancha.visitanteId === id),
+    );
+    const seguidos = partidosSeguidos(j.historial, id);
+    const posicion = j.cola.indexOf(id);
+    return {
+      equipo,
+      jugados,
+      ganados,
+      perdidos,
+      empatados,
+      rachaVictorias: j.rachaVictorias[id] ?? 0,
+      victoriasEnCancha: j.victoriasEnCancha[id] ?? 0,
+      partidosSeguidos: seguidos,
+      topeSeguidos: tope != null && seguidos >= tope,
+      tiempoCanchaSeg: j.canchaAcumSeg[id] ?? 0,
+      tiempoEsperaSeg: esperaSeg(j, id, nowMs),
+      puntosFavor,
+      puntosContra,
+      ingresos: j.ingresos[id] ?? 0,
+      enCancha,
+      descansando: j.retorno?.equipoId === id,
+      posicionCola: posicion >= 0 ? posicion + 1 : null,
+      rivalesPendientes: j.equipos
+        .filter((o) => o.id !== id && vecesEntre(cruces, id, o.id) === 0)
+        .map((o) => o.id),
+    };
+  });
+}
+
+export function matrizCruces(j: Jornada): Matriz {
+  const cruces = contarCruces(j.historial);
+  const veces = j.equipos.map((a) =>
+    j.equipos.map((b) => (a.id === b.id ? -1 : vecesEntre(cruces, a.id, b.id))),
+  );
+  return { equipos: j.equipos, veces };
+}
+
+export function liguilla(j: Jornada): Liguilla {
+  const n = j.equipos.length;
+  const crucesTotales = (n * (n - 1)) / 2;
+  const cruces = contarCruces(j.historial);
+  let jugados = 0;
+  let repeticiones = 0;
+  const vivos = new Set(j.equipos.map((e) => e.id));
+  for (const [clave, v] of Object.entries(cruces)) {
+    const [a, b] = clave.split('|');
+    if (!vivos.has(a) || !vivos.has(b)) continue;
+    jugados++;
+    repeticiones += v - 1;
+  }
+  const nota =
+    j.modalidad === 'todos_contra_todos'
+      ? `Esta modalidad completa los ${crucesTotales} cruces en exactamente ${crucesTotales} partidos, sin repetir ninguno.`
+      : j.modalidad === 'tradicional'
+        ? 'La pichanga tradicional NO garantiza la liguilla completa: manda la cola y los cruces repetidos están permitidos. Cambia a "Rotación inteligente" o "Todos contra todos" si quieres que todos se enfrenten.'
+        : 'Prioriza los cruces que faltan, pero no se puede garantizar la liguilla completa: la permanencia del ganador y el descanso obligatorio pueden dejar cruces sin jugar. Mídelo en el simulador.';
+  return {
+    crucesTotales,
+    crucesJugados: jugados,
+    crucesPendientes: Math.max(0, crucesTotales - jugados),
+    repeticiones,
+    porcentaje: crucesTotales === 0 ? 0 : Math.round((jugados / crucesTotales) * 100),
+    completa: crucesTotales > 0 && jugados >= crucesTotales,
+    nota,
+  };
+}
+
+/** Pares que todavía no se enfrentaron, en orden de prioridad del motor. */
+export function crucesPendientes(j: Jornada): [string, string][] {
+  const cruces = contarCruces(j.historial);
+  const out: [string, string][] = [];
+  for (let i = 0; i < j.equipos.length; i++) {
+    for (let k = i + 1; k < j.equipos.length; k++) {
+      const a = j.equipos[i];
+      const b = j.equipos[k];
+      if (vecesEntre(cruces, a.id, b.id) === 0) out.push([a.id, b.id]);
+    }
+  }
+  return out;
+}

@@ -1,0 +1,478 @@
+// Tablero del partido en cancha: reloj de 5 min, marcador opcional, botones de
+// resultado y el lanzamiento de moneda del empate (regla 6).
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { desbloquearAudio, tocarBeep, tocarBocina } from '@/lib/audio-marcador';
+import {
+  ajustarReloj,
+  fijarEnfrentamiento,
+  finPorRegla,
+  formatearReloj,
+  nombreDe,
+  partidoEmpezado,
+  pausa,
+  play,
+  registrarResultado,
+  reiniciarReloj,
+  restanteMs,
+  sumarPuntos,
+} from '@/lib/pichanga-control/motor';
+import type { CodigoDecision, Jornada, Lado } from '@/lib/pichanga-control/tipos';
+import { Avisos, BotonTactil, Chip, Panel, type Tono } from './piezas';
+
+const ETIQUETA_CODIGO: Record<CodigoDecision, { texto: string; tono: Tono }> = {
+  retorno: { texto: '🔁 Retorno obligatorio', tono: 'violeta' },
+  cruce_nuevo: { texto: '✨ Cruce nuevo', tono: 'verde' },
+  par_pendiente: { texto: '✨ Cruce que faltaba', tono: 'verde' },
+  rotacion_cruces: { texto: '🔀 Rotación por cruces pendientes', tono: 'cielo' },
+  repeticion: { texto: '♻️ Cruce repetido', tono: 'ambar' },
+  cola: { texto: '📋 Siguiente de la cola', tono: 'zinc' },
+  manual: { texto: '✋ Fijado a mano', tono: 'zinc' },
+};
+
+export function Tablero({
+  j,
+  aplicar,
+  ahora,
+  sonido,
+  modoTv,
+}: {
+  j: Jornada;
+  aplicar: (f: (j: Jornada, nowMs: number) => Jornada) => void;
+  ahora: number;
+  sonido: boolean;
+  modoTv: boolean;
+}) {
+  const [empate, setEmpate] = useState<{ ganadorId: string | null; girando: boolean } | null>(null);
+  const [cambiando, setCambiando] = useState(false);
+  const ultimoBeep = useRef(-1);
+
+  const cancha = j.cancha;
+  const restante = cancha ? restanteMs(j, ahora) : 0;
+  const corriendo = j.reloj.corriendo;
+  const segundos = Math.ceil(restante / 1000);
+
+  // Bocina al llegar a cero: se programa con un timeout exacto en vez de
+  // vigilar el reloj de pared, así no depende del intervalo de refresco.
+  useEffect(() => {
+    if (!corriendo) return;
+    const falta = Math.max(0, j.reloj.restanteMs - (Date.now() - (j.reloj.inicioMs ?? Date.now())));
+    const id = window.setTimeout(() => {
+      aplicar((x, now) => pausa(x, now));
+      if (sonido) tocarBocina(false, 'ncaa');
+    }, falta);
+    return () => window.clearTimeout(id);
+  }, [corriendo, j.reloj.inicioMs, j.reloj.restanteMs, aplicar, sonido]);
+
+  // Últimos 5 segundos: un beep por segundo.
+  useEffect(() => {
+    if (!corriendo || !sonido) return;
+    if (segundos <= 5 && segundos > 0 && ultimoBeep.current !== segundos) {
+      ultimoBeep.current = segundos;
+      tocarBeep(0.3, 1500);
+    }
+    if (segundos > 5) ultimoBeep.current = -1;
+  }, [segundos, corriendo, sonido]);
+
+  if (!cancha) {
+    return (
+      <Panel titulo="Partido actual" icono="🏀">
+        <p className="py-8 text-center text-sm text-amber-200">
+          No hay enfrentamiento armado. Revisa los avisos: suele faltar un equipo disponible.
+        </p>
+      </Panel>
+    );
+  }
+
+  const fin = finPorRegla(j);
+  const empezado = partidoEmpezado(j, ahora);
+  const marcador = j.reglas.llevarMarcador;
+  const local = nombreDe(j, cancha.localId);
+  const visitante = nombreDe(j, cancha.visitanteId);
+  const etiqueta = ETIQUETA_CODIGO[cancha.codigo];
+  const ultimoMinuto = restante <= 60_000 && restante > 0;
+
+  function puntos(lado: Lado, n: number) {
+    const siguiente = sumarPuntos(j, lado, n);
+    const cierre = finPorRegla(siguiente);
+    aplicar((x, now) => {
+      const y = sumarPuntos(x, lado, n);
+      return finPorRegla(y) ? pausa(y, now) : y;
+    });
+    if (cierre && sonido) tocarBocina(true, 'ncaa');
+  }
+
+  function alternarReloj() {
+    void desbloquearAudio();
+    aplicar((x, now) => (x.reloj.corriendo ? pausa(x, now) : play(x, now)));
+  }
+
+  function registrar(resultado: 'local' | 'visitante', monedaId?: string) {
+    aplicar((x, now) => registrarResultado(x, { resultado, monedaId }, now));
+    setEmpate(null);
+  }
+
+  function lanzarMoneda() {
+    const c = j.cancha;
+    if (!c) return;
+    void desbloquearAudio();
+    setEmpate({ ganadorId: null, girando: true });
+    const elegido = Math.random() < 0.5 ? c.localId : c.visitanteId;
+    window.setTimeout(() => {
+      setEmpate({ ganadorId: elegido, girando: false });
+      if (sonido) tocarBeep(0.25, 900);
+    }, 800);
+  }
+
+  const tamReloj = modoTv
+    ? 'text-[22vw] sm:text-[16vw] leading-none'
+    : 'text-6xl sm:text-7xl leading-none';
+  const tamPuntos = modoTv ? 'text-[16vw] sm:text-[11vw]' : 'text-5xl sm:text-6xl';
+  const tamNombre = modoTv ? 'text-2xl sm:text-4xl' : 'text-lg sm:text-xl';
+
+  return (
+    <Panel
+      titulo={`Partido ${j.historial.length + 1}`}
+      icono="🏀"
+      extra={
+        <>
+          <Chip tono={etiqueta.tono} titulo={cancha.motivo}>
+            {etiqueta.texto}
+          </Chip>
+          {cancha.repeticiones > 0 && (
+            <Chip tono="ambar" titulo="Ya se enfrentaron antes">
+              {cancha.repeticiones + 1}ª vez
+            </Chip>
+          )}
+          {cancha.topeAplicado && (
+            <Chip tono="rojo" titulo="Regla 7: con 3 equipos nadie juega más de 2 seguidos">
+              🛑 Tope de 2 seguidos
+            </Chip>
+          )}
+          {cancha.sinDescanso && (
+            <Chip tono="ambar" titulo="Alguien entra sin haber descansado">
+              ⚠ Sin descanso
+            </Chip>
+          )}
+          {!empezado && !modoTv && (
+            <button
+              onClick={() => setCambiando((c) => !c)}
+              className="rounded-full bg-white/5 px-2 py-0.5 text-[11px] text-zinc-300 ring-1 ring-white/15"
+            >
+              ✏️ Cambiar
+            </button>
+          )}
+        </>
+      }
+    >
+      <p className="mb-3 text-xs text-zinc-400">{cancha.motivo}</p>
+
+      {cambiando && (
+        <CambioManual
+          j={j}
+          onFijar={(a, b) => {
+            aplicar((x, now) => fijarEnfrentamiento(x, a, b, now));
+            setCambiando(false);
+          }}
+          onCerrar={() => setCambiando(false)}
+        />
+      )}
+
+      <div className="grid items-center gap-3 sm:grid-cols-[1fr_auto_1fr]">
+        {/* Reloj: primero en móvil, al centro en escritorio. */}
+        <div className="order-first flex flex-col items-center sm:order-none sm:col-start-2 sm:row-start-1">
+          <p
+            className={`font-[family-name:var(--font-orbitron)] font-black tabular-nums ${tamReloj} ${
+              restante === 0
+                ? 'text-red-500'
+                : ultimoMinuto
+                  ? 'animate-glow-soft text-red-400'
+                  : 'text-white'
+            }`}
+          >
+            {formatearReloj(restante)}
+          </p>
+          {!modoTv && (
+            <div className="mt-2 flex items-center gap-2">
+              <BotonTactil
+                tono={corriendo ? 'ambar' : 'solido-ambar'}
+                onClick={alternarReloj}
+                titulo={corriendo ? 'Pausar' : 'Iniciar'}
+                className="h-12 w-14 px-0 py-0 text-xl"
+              >
+                {corriendo ? '⏸' : '▶'}
+              </BotonTactil>
+              <BotonTactil
+                tono="zinc"
+                onClick={() => aplicar((x, now) => ajustarReloj(x, -30, now))}
+                className="px-3 py-2 text-xs"
+              >
+                −30s
+              </BotonTactil>
+              <BotonTactil
+                tono="zinc"
+                onClick={() => aplicar((x, now) => ajustarReloj(x, 30, now))}
+                className="px-3 py-2 text-xs"
+              >
+                +30s
+              </BotonTactil>
+              <BotonTactil
+                tono="zinc"
+                onClick={() => aplicar((x) => reiniciarReloj(x))}
+                titulo="Reiniciar el reloj del partido"
+                className="px-3 py-2 text-xs"
+              >
+                ↺
+              </BotonTactil>
+            </div>
+          )}
+        </div>
+
+        <LadoEquipo
+          nombre={local}
+          tono="naranja"
+          puntos={j.puntosLocal}
+          conMarcador={marcador}
+          ganando={Boolean(fin && fin.ganador === 'local')}
+          onSumar={(n) => puntos('local', n)}
+          modoTv={modoTv}
+          tamPuntos={tamPuntos}
+          tamNombre={tamNombre}
+          className="sm:col-start-1 sm:row-start-1"
+        />
+        <LadoEquipo
+          nombre={visitante}
+          tono="cielo"
+          puntos={j.puntosVisitante}
+          conMarcador={marcador}
+          ganando={Boolean(fin && fin.ganador === 'visitante')}
+          onSumar={(n) => puntos('visitante', n)}
+          modoTv={modoTv}
+          tamPuntos={tamPuntos}
+          tamNombre={tamNombre}
+          className="sm:col-start-3 sm:row-start-1"
+        />
+      </div>
+
+      {fin && (
+        <p className="mt-3 rounded-xl border border-emerald-400/40 bg-emerald-500/10 px-3 py-2 text-center text-sm text-emerald-100">
+          🏁 Fin por {fin.motivo === 'puntos' ? `${j.reglas.puntosObjetivo} puntos` : `${j.reglas.diferenciaKo}-0`}:
+          ganó <b>{fin.ganador === 'local' ? local : visitante}</b>
+        </p>
+      )}
+      {restante === 0 && !fin && (
+        <p className="mt-3 rounded-xl border border-red-400/40 bg-red-500/10 px-3 py-2 text-center text-sm text-red-100">
+          ⏱ Se acabó el tiempo. Registra quién ganó, o empate si quedaron iguales.
+        </p>
+      )}
+
+      {empate ? (
+        <div className="mt-4 rounded-2xl border border-amber-400/40 bg-amber-400/10 p-4">
+          <p className="text-sm text-amber-100">
+            🪙 <b>Empate</b>: los dos equipos descansan (regla 6). La moneda decide quién tiene
+            prioridad para volver a entrar.
+          </p>
+          {empate.girando ? (
+            <p className="mt-3 animate-pulse text-center text-3xl">🪙</p>
+          ) : empate.ganadorId ? (
+            <div className="mt-3 text-center">
+              <p className="text-lg font-semibold">
+                Prioridad para <b className="text-amber-200">{nombreDe(j, empate.ganadorId)}</b>
+              </p>
+              <div className="mt-3 flex flex-wrap justify-center gap-2">
+                <BotonTactil
+                  tono="solido-ambar"
+                  onClick={() => {
+                    aplicar((x, now) =>
+                      registrarResultado(
+                        x,
+                        { resultado: 'empate', monedaId: empate.ganadorId },
+                        now,
+                      ),
+                    );
+                    setEmpate(null);
+                  }}
+                >
+                  Registrar empate
+                </BotonTactil>
+                <BotonTactil tono="zinc" onClick={lanzarMoneda}>
+                  Lanzar otra vez
+                </BotonTactil>
+                <BotonTactil tono="zinc" onClick={() => setEmpate(null)}>
+                  Cancelar
+                </BotonTactil>
+              </div>
+            </div>
+          ) : (
+            <div className="mt-3 flex flex-wrap justify-center gap-2">
+              <BotonTactil tono="solido-ambar" onClick={lanzarMoneda}>
+                🪙 Lanzar la moneda
+              </BotonTactil>
+              <BotonTactil
+                tono="naranja"
+                onClick={() => setEmpate({ ganadorId: cancha.localId, girando: false })}
+              >
+                Prioridad: {local}
+              </BotonTactil>
+              <BotonTactil
+                tono="cielo"
+                onClick={() => setEmpate({ ganadorId: cancha.visitanteId, girando: false })}
+              >
+                Prioridad: {visitante}
+              </BotonTactil>
+              <BotonTactil tono="zinc" onClick={() => setEmpate(null)}>
+                Cancelar
+              </BotonTactil>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="mt-4 grid gap-2 sm:grid-cols-3">
+          <BotonTactil
+            tono="solido-naranja"
+            className="py-4"
+            onClick={() => registrar('local')}
+          >
+            Ganó {local}
+          </BotonTactil>
+          <BotonTactil tono="ambar" className="py-4" onClick={() => setEmpate({ ganadorId: null, girando: false })}>
+            🪙 Empate
+          </BotonTactil>
+          <BotonTactil
+            tono="solido-cielo"
+            className="py-4"
+            onClick={() => registrar('visitante')}
+          >
+            Ganó {visitante}
+          </BotonTactil>
+        </div>
+      )}
+
+      {!modoTv && (
+        <div className="mt-3">
+          <Avisos conflictos={cancha.conflictos} reglas={cancha.reglas} />
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+function LadoEquipo({
+  nombre,
+  tono,
+  puntos,
+  conMarcador,
+  ganando,
+  onSumar,
+  modoTv,
+  tamPuntos,
+  tamNombre,
+  className = '',
+}: {
+  nombre: string;
+  tono: 'naranja' | 'cielo';
+  puntos: number;
+  conMarcador: boolean;
+  ganando: boolean;
+  onSumar: (n: number) => void;
+  modoTv: boolean;
+  tamPuntos: string;
+  tamNombre: string;
+  className?: string;
+}) {
+  const color = tono === 'naranja' ? 'text-orange-400' : 'text-sky-300';
+  const borde =
+    tono === 'naranja'
+      ? 'border-orange-500/40 bg-orange-600/10'
+      : 'border-sky-500/40 bg-sky-600/10';
+  return (
+    <div className={`rounded-2xl border p-3 text-center ${borde} ${ganando ? 'ring-2 ring-emerald-400/60' : ''} ${className}`}>
+      <p className={`font-[family-name:var(--font-orbitron)] font-bold uppercase ${tamNombre} ${color}`}>
+        {nombre}
+      </p>
+      {conMarcador && (
+        <p
+          className={`font-[family-name:var(--font-orbitron)] font-black tabular-nums text-white ${tamPuntos}`}
+        >
+          {puntos}
+        </p>
+      )}
+      {conMarcador && !modoTv && (
+        <div className="mt-2 flex justify-center gap-2">
+          <BotonTactil tono={tono} onClick={() => onSumar(1)} className="px-4 py-3 text-base">
+            +1
+          </BotonTactil>
+          <BotonTactil tono={tono} onClick={() => onSumar(2)} className="px-4 py-3 text-base">
+            +2
+          </BotonTactil>
+          <BotonTactil
+            tono="zinc"
+            onClick={() => onSumar(-1)}
+            titulo="Corregir un punto"
+            className="px-3 py-3 text-base"
+          >
+            −1
+          </BotonTactil>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CambioManual({
+  j,
+  onFijar,
+  onCerrar,
+}: {
+  j: Jornada;
+  onFijar: (localId: string, visitanteId: string) => void;
+  onCerrar: () => void;
+}) {
+  const [a, setA] = useState(j.cancha?.localId ?? '');
+  const [b, setB] = useState(j.cancha?.visitanteId ?? '');
+  return (
+    <div className="mb-3 rounded-xl border border-white/15 bg-black/30 p-3">
+      <p className="mb-2 text-xs text-zinc-400">
+        Fijar el enfrentamiento a mano. El sistema deja de recomendar este partido y lo registra
+        como decisión del organizador.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <select
+          value={a}
+          onChange={(e) => setA(e.target.value)}
+          className="rounded-lg border border-white/10 bg-black/40 px-2 py-2 text-sm"
+        >
+          {j.equipos.map((e) => (
+            <option key={e.id} value={e.id}>
+              {e.nombre}
+            </option>
+          ))}
+        </select>
+        <span className="text-xs text-zinc-500">vs</span>
+        <select
+          value={b}
+          onChange={(e) => setB(e.target.value)}
+          className="rounded-lg border border-white/10 bg-black/40 px-2 py-2 text-sm"
+        >
+          {j.equipos.map((e) => (
+            <option key={e.id} value={e.id}>
+              {e.nombre}
+            </option>
+          ))}
+        </select>
+        <BotonTactil
+          tono="solido-naranja"
+          disabled={a === b}
+          onClick={() => onFijar(a, b)}
+          className="px-3 py-2 text-xs"
+        >
+          Fijar
+        </BotonTactil>
+        <BotonTactil tono="zinc" onClick={onCerrar} className="px-3 py-2 text-xs">
+          Cancelar
+        </BotonTactil>
+      </div>
+    </div>
+  );
+}

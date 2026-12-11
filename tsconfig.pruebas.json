@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "noEmit": false,
+    "outDir": ".pruebas",
+    "incremental": false,
+    "plugins": []
+  },
+  "include": ["src/lib/pichanga-control/**/*.ts", "scripts/probar-rotacion.ts"]
+}

@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "probar:rotacion": "tsc -p tsconfig.pruebas.json && node .pruebas/scripts/probar-rotacion.js"
   },
   "dependencies": {
     "@supabase/ssr": "^0.10.3",

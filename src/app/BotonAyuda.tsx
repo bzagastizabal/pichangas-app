@@ -11,7 +11,13 @@ import { ContactosStaff } from '@/components/ContactosStaff';
 export function BotonAyuda() {
   const [open, setOpen] = useState(false);
   const pathname = usePathname() ?? '';
-  if (pathname.startsWith('/marcador/') || pathname.startsWith('/grabar/')) return null;
+  if (
+    pathname.startsWith('/marcador/') ||
+    pathname.startsWith('/grabar/') ||
+    pathname.startsWith('/pichanga-control')
+  ) {
+    return null;
+  }
 
   return (
     <>

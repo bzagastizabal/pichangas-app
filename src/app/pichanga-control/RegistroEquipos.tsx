@@ -1,0 +1,357 @@
+// Alta de equipos por orden de llegada (regla 1) + modalidad + reglas del
+// partido. La misma pieza sirve antes de iniciar y con la jornada en curso,
+// donde además se usa para meter a un equipo que llegó tarde.
+'use client';
+
+import { useState } from 'react';
+import {
+  agregarEquipo,
+  cambiarModalidad,
+  fijarReglas,
+  iniciarJornada,
+  moverEquipo,
+  puedeQuitarEquipo,
+  quitarEquipo,
+  renombrarEquipo,
+  validarNombreEquipo,
+} from '@/lib/pichanga-control/motor';
+import {
+  MINIMO_EQUIPOS,
+  MODALIDADES,
+  type Jornada,
+  type Modalidad,
+} from '@/lib/pichanga-control/tipos';
+import { BotonTactil, Chip, Panel } from './piezas';
+
+export function RegistroEquipos({
+  j,
+  aplicar,
+}: {
+  j: Jornada;
+  aplicar: (f: (j: Jornada, nowMs: number) => Jornada) => void;
+}) {
+  const [nombre, setNombre] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [editando, setEditando] = useState<string | null>(null);
+  const [borrador, setBorrador] = useState('');
+  const enCurso = j.iniciada;
+  const faltan = Math.max(0, MINIMO_EQUIPOS - j.equipos.length);
+
+  function agregar() {
+    const problema = validarNombreEquipo(j, nombre);
+    if (problema) {
+      setError(problema);
+      return;
+    }
+    aplicar((x, now) => agregarEquipo(x, nombre, now));
+    setNombre('');
+    setError(null);
+  }
+
+  function guardarNombre(id: string) {
+    const problema = validarNombreEquipo(j, borrador, id);
+    if (problema) {
+      setError(problema);
+      return;
+    }
+    aplicar((x) => renombrarEquipo(x, id, borrador));
+    setEditando(null);
+    setError(null);
+  }
+
+  return (
+    <div className="space-y-4">
+      <Panel
+        titulo={enCurso ? 'Equipos de la jornada' : 'Orden de llegada'}
+        icono="👥"
+        extra={<Chip tono="zinc">{j.equipos.length} equipos</Chip>}
+      >
+        <div className="flex gap-2">
+          <input
+            value={nombre}
+            onChange={(e) => {
+              setNombre(e.target.value);
+              setError(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') agregar();
+            }}
+            placeholder={enCurso ? 'Equipo que llegó tarde…' : 'Nombre del equipo…'}
+            maxLength={28}
+            className="min-w-0 flex-1 rounded-xl border border-white/10 bg-black/30 px-4 py-3 text-base outline-none focus:border-orange-500/60"
+          />
+          <BotonTactil tono="solido-naranja" onClick={agregar} disabled={!nombre.trim()}>
+            Agregar
+          </BotonTactil>
+        </div>
+        {error && <p className="mt-2 text-xs text-red-300">{error}</p>}
+        {enCurso && (
+          <p className="mt-2 text-[11px] text-zinc-400">
+            Los equipos que se agreguen ahora entran al final de la cola y, por tener menos
+            partidos jugados, el sistema los hace entrar pronto.
+          </p>
+        )}
+
+        <ol className="mt-4 space-y-2">
+          {j.equipos.map((e, i) => {
+            const quitable = puedeQuitarEquipo(j, e.id);
+            return (
+              <li
+                key={e.id}
+                className="flex items-center gap-2 rounded-xl border border-white/10 bg-black/20 px-3 py-2"
+              >
+                <span className="w-7 shrink-0 text-center font-[family-name:var(--font-orbitron)] text-sm text-sky-300">
+                  {e.orden}
+                </span>
+                {editando === e.id ? (
+                  <>
+                    <input
+                      value={borrador}
+                      autoFocus
+                      onChange={(ev) => setBorrador(ev.target.value)}
+                      onKeyDown={(ev) => {
+                        if (ev.key === 'Enter') guardarNombre(e.id);
+                        if (ev.key === 'Escape') setEditando(null);
+                      }}
+                      maxLength={28}
+                      className="min-w-0 flex-1 rounded-lg border border-orange-500/50 bg-black/40 px-2 py-1 text-sm outline-none"
+                    />
+                    <button
+                      onClick={() => guardarNombre(e.id)}
+                      className="rounded-lg bg-emerald-600/80 px-2 py-1 text-xs"
+                    >
+                      Guardar
+                    </button>
+                    <button
+                      onClick={() => setEditando(null)}
+                      className="rounded-lg bg-white/10 px-2 py-1 text-xs"
+                    >
+                      ✕
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <span className="min-w-0 flex-1 truncate font-semibold">{e.nombre}</span>
+                    {!enCurso && (
+                      <>
+                        <button
+                          onClick={() => aplicar((x) => moverEquipo(x, e.id, -1))}
+                          disabled={i === 0}
+                          aria-label={`Subir ${e.nombre}`}
+                          className="rounded-lg bg-white/5 px-2 py-1 text-xs disabled:opacity-30"
+                        >
+                          ↑
+                        </button>
+                        <button
+                          onClick={() => aplicar((x) => moverEquipo(x, e.id, 1))}
+                          disabled={i === j.equipos.length - 1}
+                          aria-label={`Bajar ${e.nombre}`}
+                          className="rounded-lg bg-white/5 px-2 py-1 text-xs disabled:opacity-30"
+                        >
+                          ↓
+                        </button>
+                      </>
+                    )}
+                    <button
+                      onClick={() => {
+                        setEditando(e.id);
+                        setBorrador(e.nombre);
+                      }}
+                      aria-label={`Renombrar ${e.nombre}`}
+                      className="rounded-lg bg-white/5 px-2 py-1 text-xs"
+                    >
+                      ✏️
+                    </button>
+                    <button
+                      onClick={() => {
+                        if (quitable) aplicar((x, now) => quitarEquipo(x, e.id, now));
+                      }}
+                      disabled={!quitable}
+                      title={
+                        quitable
+                          ? `Quitar ${e.nombre}`
+                          : j.equipos.length <= MINIMO_EQUIPOS
+                            ? `Hacen falta al menos ${MINIMO_EQUIPOS} equipos`
+                            : 'Ya jugó o está en cancha: no se puede quitar'
+                      }
+                      aria-label={`Quitar ${e.nombre}`}
+                      className="rounded-lg bg-white/5 px-2 py-1 text-xs disabled:opacity-25"
+                    >
+                      🗑️
+                    </button>
+                  </>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+        {j.equipos.length === 0 && (
+          <p className="py-6 text-center text-sm text-zinc-500">
+            Escribe el nombre del primer equipo que llegó.
+          </p>
+        )}
+
+        {!enCurso && (
+          <div className="mt-4">
+            <BotonTactil
+              tono="solido-ambar"
+              className="w-full py-4 text-base"
+              disabled={faltan > 0}
+              onClick={() => aplicar((x, now) => iniciarJornada(x, now))}
+            >
+              {faltan > 0
+                ? `Faltan ${faltan} equipo${faltan > 1 ? 's' : ''} para iniciar`
+                : '🏀 Iniciar la jornada'}
+            </BotonTactil>
+            <p className="mt-2 text-center text-[11px] text-zinc-500">
+              Mínimo {MINIMO_EQUIPOS} equipos. Con exactamente 3, nadie juega más de dos partidos
+              seguidos.
+            </p>
+          </div>
+        )}
+      </Panel>
+
+      <Panel titulo="Modalidad de rotación" icono="🔀">
+        <div className="grid gap-2 sm:grid-cols-3">
+          {MODALIDADES.map((m) => {
+            const activa = j.modalidad === m.id;
+            return (
+              <button
+                key={m.id}
+                onClick={() => aplicar((x, now) => cambiarModalidad(x, m.id as Modalidad, now))}
+                className={`rounded-xl border p-3 text-left transition ${
+                  activa
+                    ? 'border-orange-500/70 bg-orange-600/15'
+                    : 'border-white/10 bg-black/20 hover:border-white/25'
+                }`}
+              >
+                <p className="text-sm font-semibold">{m.nombre}</p>
+                <p className="mt-1 text-[11px] text-zinc-400">{m.resumen}</p>
+                <p className="mt-2 text-[11px] leading-relaxed text-zinc-500">{m.detalle}</p>
+                {m.garantizaLiguilla ? (
+                  <p className="mt-2 text-[11px] text-emerald-300">✓ Completa la liguilla</p>
+                ) : (
+                  <p className="mt-2 text-[11px] text-amber-300/80">
+                    ⚠ No garantiza la liguilla completa
+                  </p>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        {enCurso && (
+          <p className="mt-2 text-[11px] text-zinc-400">
+            Se puede cambiar a mitad de jornada: afecta al próximo enfrentamiento, no a lo ya
+            jugado.
+          </p>
+        )}
+      </Panel>
+
+      <Panel titulo="Reglas del partido" icono="📏">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Campo
+            etiqueta="Duración (minutos)"
+            valor={j.reglas.duracionSeg / 60}
+            paso={0.5}
+            min={0.5}
+            max={30}
+            onCambio={(v) =>
+              aplicar((x, now) => fijarReglas(x, { ...x.reglas, duracionSeg: v * 60 }, now))
+            }
+          />
+          <Campo
+            etiqueta="Cambio entre partidos (min)"
+            valor={j.reglas.pausaSeg / 60}
+            paso={0.5}
+            min={0}
+            max={10}
+            onCambio={(v) =>
+              aplicar((x, now) => fijarReglas(x, { ...x.reglas, pausaSeg: v * 60 }, now))
+            }
+          />
+          <Campo
+            etiqueta="Puntos para ganar"
+            valor={j.reglas.puntosObjetivo}
+            paso={1}
+            min={1}
+            max={99}
+            deshabilitado={!j.reglas.llevarMarcador}
+            onCambio={(v) =>
+              aplicar((x, now) => fijarReglas(x, { ...x.reglas, puntosObjetivo: v }, now))
+            }
+          />
+          <Campo
+            etiqueta="Diferencia contra 0 (6-0)"
+            valor={j.reglas.diferenciaKo}
+            paso={1}
+            min={0}
+            max={99}
+            deshabilitado={!j.reglas.llevarMarcador}
+            onCambio={(v) =>
+              aplicar((x, now) => fijarReglas(x, { ...x.reglas, diferenciaKo: v }, now))
+            }
+          />
+        </div>
+        <label className="mt-3 flex items-start gap-3 rounded-xl border border-white/10 bg-black/20 p-3">
+          <input
+            type="checkbox"
+            checked={j.reglas.llevarMarcador}
+            onChange={(e) =>
+              aplicar((x, now) =>
+                fijarReglas(x, { ...x.reglas, llevarMarcador: e.target.checked }, now),
+              )
+            }
+            className="mt-0.5 h-5 w-5 accent-orange-600"
+          />
+          <span className="text-sm">
+            Llevar el marcador
+            <span className="mt-0.5 block text-[11px] text-zinc-400">
+              Opcional. Apagado, el tablero solo pregunta quién ganó y el partido se cierra por
+              tiempo o a mano; los cierres por {j.reglas.puntosObjetivo} puntos y por{' '}
+              {j.reglas.diferenciaKo}-0 necesitan marcador.
+            </span>
+          </span>
+        </label>
+      </Panel>
+    </div>
+  );
+}
+
+function Campo({
+  etiqueta,
+  valor,
+  paso,
+  min,
+  max,
+  onCambio,
+  deshabilitado,
+}: {
+  etiqueta: string;
+  valor: number;
+  paso: number;
+  min: number;
+  max: number;
+  onCambio: (v: number) => void;
+  deshabilitado?: boolean;
+}) {
+  return (
+    <label className={`block ${deshabilitado ? 'opacity-40' : ''}`}>
+      <span className="mb-1 block text-[11px] uppercase tracking-wide text-zinc-400">
+        {etiqueta}
+      </span>
+      <input
+        type="number"
+        value={valor}
+        step={paso}
+        min={min}
+        max={max}
+        disabled={deshabilitado}
+        onChange={(e) => {
+          const v = Number(e.target.value);
+          if (Number.isFinite(v) && v >= min && v <= max) onCambio(v);
+        }}
+        className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 font-[family-name:var(--font-orbitron)] outline-none focus:border-orange-500/60"
+      />
+    </label>
+  );
+}

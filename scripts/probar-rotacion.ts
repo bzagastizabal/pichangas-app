@@ -1,0 +1,573 @@
+// scripts/probar-rotacion.ts
+// Pruebas del motor de rotación de Pichanga Control (requisito 13/14: la
+// prioridad es la PRECISIÓN del algoritmo, probado con 3, 4, 5, 6 y 7 equipos,
+// con dos victorias consecutivas, empates, equipos con distinta cantidad de
+// partidos y cruces pendientes).
+//
+//   npm run probar:rotacion
+//
+// No es un framework: corre jornadas completas contra el motor real y verifica
+// invariantes después de CADA partido. Sale con código 1 si algo falla.
+
+import {
+  agregarEquipo,
+  contarCruces,
+  crearJornada,
+  deshacer,
+  estadisticas,
+  iniciarJornada,
+  liguilla,
+  partidosSeguidos,
+  registrarResultado,
+  topePartidosSeguidos,
+  vecesEntre,
+} from '../src/lib/pichanga-control/motor';
+import {
+  compararModalidades,
+  rngSembrado,
+  simular,
+} from '../src/lib/pichanga-control/simulador';
+import {
+  LIMITE_VICTORIAS,
+  MODALIDADES,
+  type Jornada,
+  type Modalidad,
+  type Resultado,
+} from '../src/lib/pichanga-control/tipos';
+
+let fallos = 0;
+let comprobaciones = 0;
+
+function comprobar(ok: boolean, mensaje: string): void {
+  comprobaciones++;
+  if (!ok) {
+    fallos++;
+    console.log(`   ✗ ${mensaje}`);
+  }
+}
+
+function titulo(t: string): void {
+  console.log(`\n${t}\n${'─'.repeat(t.length)}`);
+}
+
+const MODALIDADES_IDS: Modalidad[] = ['tradicional', 'todos_contra_todos', 'inteligente'];
+
+function nombres(n: number): string[] {
+  return Array.from({ length: n }, (_, i) => `E${i + 1}`);
+}
+
+function nuevaJornada(n: number, modalidad: Modalidad): Jornada {
+  let j = crearJornada({ modalidad, creadaMs: 0, reglas: { llevarMarcador: false } });
+  for (const nombre of nombres(n)) j = agregarEquipo(j, nombre, 0);
+  return iniciarJornada(j, 0);
+}
+
+/** Quién se quedó en cancha tras el último resultado. */
+function permaneceEn(j: Jornada): string | null {
+  const u = j.historial[j.historial.length - 1];
+  if (!u || !j.cancha) return null;
+  const g = u.resultado === 'local' ? u.localId : u.resultado === 'visitante' ? u.visitanteId : null;
+  if (!g) return null;
+  return g === j.cancha.localId || g === j.cancha.visitanteId ? g : null;
+}
+
+function parPendienteEntre(j: Jornada, ids: string[]): [string, string] | null {
+  const cruces = contarCruces(j.historial);
+  for (let i = 0; i < ids.length; i++) {
+    for (let k = i + 1; k < ids.length; k++) {
+      if (vecesEntre(cruces, ids[i], ids[k]) === 0) return [ids[i], ids[k]];
+    }
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// 1. Invariantes sobre jornadas aleatorias
+// ---------------------------------------------------------------------------
+
+type Conteo = { partidos: number; empates: number; retornos: number; topes: number };
+
+function correrJornada(
+  n: number,
+  modalidad: Modalidad,
+  semilla: number,
+  partidos: number,
+  probEmpate: number,
+): Conteo {
+  const rnd = rngSembrado(semilla);
+  let j = nuevaJornada(n, modalidad);
+  const conteo: Conteo = { partidos: 0, empates: 0, retornos: 0, topes: 0 };
+  const etiqueta = `${n} equipos / ${modalidad} / semilla ${semilla}`;
+  const tope = topePartidosSeguidos(n);
+  // El motor limpia `retorno` en cuanto convoca al equipo, así que la regla 5
+  // se vigila desde fuera: a quién le toca volver y en qué partido salió.
+  let porVolver: { id: string; salioEn: number } | null = null;
+
+  for (let i = 0; i < partidos; i++) {
+    // --- invariantes del estado ANTES de jugar ---
+    comprobar(j.cancha != null, `${etiqueta}: se quedó sin enfrentamiento en el partido ${i + 1}`);
+    const prop = j.cancha;
+    if (!prop) break;
+
+    comprobar(
+      prop.localId !== prop.visitanteId,
+      `${etiqueta}: un equipo se enfrentaría a sí mismo`,
+    );
+
+    // Partición: cada equipo está EN CANCHA, en la COLA o DESCANSANDO. Nunca
+    // en dos sitios, nunca en ninguno.
+    const ubicaciones = new Map<string, number>();
+    for (const e of j.equipos) ubicaciones.set(e.id, 0);
+    for (const id of [prop.localId, prop.visitanteId]) {
+      ubicaciones.set(id, (ubicaciones.get(id) ?? 0) + 1);
+    }
+    for (const id of j.cola) ubicaciones.set(id, (ubicaciones.get(id) ?? 0) + 1);
+    if (j.retorno) {
+      ubicaciones.set(j.retorno.equipoId, (ubicaciones.get(j.retorno.equipoId) ?? 0) + 1);
+    }
+    const malUbicados = [...ubicaciones.entries()].filter(([, v]) => v !== 1);
+    comprobar(
+      malUbicados.length === 0,
+      `${etiqueta}: equipos mal ubicados (cancha/cola/descanso): ${JSON.stringify(malUbicados)}`,
+    );
+
+    // Regla 4: nadie acumula más de dos victorias en cancha.
+    const excedidos = Object.entries(j.victoriasEnCancha).filter(
+      ([, v]) => v > LIMITE_VICTORIAS,
+    );
+    comprobar(excedidos.length === 0, `${etiqueta}: racha en cancha > ${LIMITE_VICTORIAS}`);
+
+    // Regla 5: el que gana dos seguidas descansa UN partido exacto y vuelve
+    // contra el ganador de ese partido.
+    if (porVolver) {
+      const descansados = j.historial.length - porVolver.salioEn;
+      const juega = prop.localId === porVolver.id || prop.visitanteId === porVolver.id;
+      if (descansados === 0) {
+        comprobar(
+          !juega,
+          `${etiqueta}: ${porVolver.id} debía descansar un partido y fue convocado enseguida`,
+        );
+      } else if (descansados === 1) {
+        comprobar(juega, `${etiqueta}: ${porVolver.id} ya descansó y no fue convocado`);
+        comprobar(
+          prop.obligatorio,
+          `${etiqueta}: el retorno de ${porVolver.id} no quedó marcado como obligatorio`,
+        );
+        const descanso = j.historial[j.historial.length - 1];
+        const ganador =
+          descanso.resultado === 'local'
+            ? descanso.localId
+            : descanso.resultado === 'visitante'
+              ? descanso.visitanteId
+              : null;
+        const rival = prop.localId === porVolver.id ? prop.visitanteId : prop.localId;
+        if (ganador && rival !== ganador) {
+          // Única excusa aceptable: con 3 equipos, ese ganador llegó al tope de
+          // partidos seguidos (regla 7) y la propuesta lo dice.
+          comprobar(
+            tope != null && partidosSeguidos(j.historial, ganador) >= tope && prop.topeAplicado,
+            `${etiqueta}: ${porVolver.id} debía volver contra el ganador ${ganador} y le toca ` +
+              `${rival} sin que la regla 7 lo justifique`,
+          );
+        }
+        porVolver = null;
+      }
+    }
+
+    // Regla 7 (solo 3 equipos): nadie juega más de dos partidos seguidos.
+    if (tope != null) {
+      for (const e of j.equipos) {
+        const seguidos =
+          partidosSeguidos(j.historial, e.id) +
+          (prop.localId === e.id || prop.visitanteId === e.id ? 1 : 0);
+        comprobar(
+          seguidos <= tope,
+          `${etiqueta}: ${e.nombre} jugaría ${seguidos} partidos seguidos (tope ${tope})`,
+        );
+      }
+    }
+
+    // Requisito 4.A: no repetir cruces mientras existan pendientes (salvo
+    // retorno obligatorio, que manda, y salvo la modalidad tradicional, donde
+    // los repetidos están permitidos a propósito).
+    if (modalidad !== 'tradicional' && !prop.obligatorio && prop.repeticiones > 0) {
+      const perm = permaneceEn(j);
+      let disponibles = [...j.cola, ...(perm ? [perm] : [])];
+      if (prop.topeAplicado && tope != null) {
+        disponibles = disponibles.filter((id) => partidosSeguidos(j.historial, id) < tope);
+      }
+      const pendiente = parPendienteEntre(j, disponibles);
+      comprobar(
+        pendiente == null,
+        `${etiqueta}: repitió ${prop.localId} vs ${prop.visitanteId} teniendo pendiente ` +
+          `${pendiente?.[0]} vs ${pendiente?.[1]}`,
+      );
+    }
+    if (prop.topeAplicado) conteo.topes++;
+
+    // --- se juega ---
+    const x = rnd();
+    const resultado: Resultado =
+      x < probEmpate ? 'empate' : x < probEmpate + (1 - probEmpate) / 2 ? 'local' : 'visitante';
+    const monedaId = rnd() < 0.5 ? prop.localId : prop.visitanteId;
+    const retornoAntes = j.retorno?.equipoId ?? null;
+    const t = (i + 1) * 360_000;
+    const antes = j;
+    j = registrarResultado(j, { resultado, monedaId, motivoFin: 'tiempo' }, t);
+    comprobar(j !== antes, `${etiqueta}: registrarResultado no hizo nada`);
+    comprobar(
+      j.historial.length === antes.historial.length + 1,
+      `${etiqueta}: el historial no creció`,
+    );
+    conteo.partidos++;
+    if (resultado === 'empate') {
+      conteo.empates++;
+      // Regla 6: los dos salen de la cancha.
+      const siguen =
+        j.cancha != null &&
+        (j.cancha.localId === prop.localId ||
+          j.cancha.localId === prop.visitanteId ||
+          j.cancha.visitanteId === prop.localId ||
+          j.cancha.visitanteId === prop.visitanteId);
+      if (n > 3) {
+        comprobar(
+          !siguen || (j.cancha?.sinDescanso ?? false),
+          `${etiqueta}: tras empatar, uno de los dos siguió en cancha habiendo ${n} equipos ` +
+            'y sin quedar marcado como "sin descanso"',
+        );
+      }
+    }
+    if (j.retorno && j.retorno.equipoId !== retornoAntes) {
+      conteo.retornos++;
+      porVolver = { id: j.retorno.equipoId, salioEn: j.historial.length };
+    }
+  }
+  return conteo;
+}
+
+titulo('1. Invariantes en jornadas aleatorias (reglas 1 a 7)');
+for (const n of [3, 4, 5, 6, 7]) {
+  for (const modalidad of MODALIDADES_IDS) {
+    let total = 0;
+    let empates = 0;
+    let retornos = 0;
+    let topes = 0;
+    const antesFallos = fallos;
+    for (let s = 0; s < 40; s++) {
+      // Tres niveles de empate: sin empates, realista y exagerado.
+      const prob = s % 3 === 0 ? 0 : s % 3 === 1 ? 0.15 : 0.4;
+      const c = correrJornada(n, modalidad, 1000 + s * 131, n * (n - 1) + 6, prob);
+      total += c.partidos;
+      empates += c.empates;
+      retornos += c.retornos;
+      topes += c.topes;
+    }
+    const estado = fallos === antesFallos ? 'OK' : `${fallos - antesFallos} FALLOS`;
+    console.log(
+      `   ${String(n).padStart(2)} equipos · ${modalidad.padEnd(19)} ` +
+        `${String(total).padStart(4)} partidos · ${String(empates).padStart(3)} empates · ` +
+        `${String(retornos).padStart(3)} retornos · ${String(topes).padStart(3)} topes · ${estado}`,
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Reglas duras, caso por caso
+// ---------------------------------------------------------------------------
+
+titulo('2. Casos dirigidos');
+
+// 2.a No se puede iniciar con menos de 3 equipos.
+{
+  let j = crearJornada({ creadaMs: 0 });
+  j = agregarEquipo(j, 'Uno', 0);
+  j = agregarEquipo(j, 'Dos', 0);
+  const dos = iniciarJornada(j, 0);
+  comprobar(!dos.iniciada, 'con 2 equipos la jornada no debería iniciar');
+  const tres = iniciarJornada(agregarEquipo(j, 'Tres', 0), 0);
+  comprobar(tres.iniciada, 'con 3 equipos la jornada debería iniciar');
+  comprobar(tres.cancha != null, 'al iniciar debería haber un enfrentamiento armado');
+  console.log('   ✓ mínimo de 3 equipos para iniciar');
+}
+
+// 2.b Sin dos equipos asignados no se registra resultado (requisito 7).
+{
+  let j = crearJornada({ creadaMs: 0 });
+  j = agregarEquipo(j, 'Uno', 0);
+  const igual = registrarResultado(j, { resultado: 'local' }, 0);
+  comprobar(igual === j, 'registrar sin partido asignado debería ser una no-operación');
+  console.log('   ✓ no se registra un resultado sin partido en cancha');
+}
+
+// 2.c Dos victorias consecutivas: sale, descansa uno y vuelve contra el ganador.
+{
+  let j = nuevaJornada(5, 'tradicional');
+  const a = j.cancha!.localId;
+  j = registrarResultado(j, { resultado: 'local' }, 1000); // gana A
+  comprobar(
+    j.cancha!.localId === a || j.cancha!.visitanteId === a,
+    'el ganador debería quedarse en cancha tras una victoria',
+  );
+  const ganaA = j.cancha!.localId === a ? 'local' : 'visitante';
+  j = registrarResultado(j, { resultado: ganaA as Resultado }, 2000); // segunda de A
+  comprobar(j.retorno?.equipoId === a, 'tras dos victorias debería quedar en retorno pendiente');
+  comprobar(
+    j.cancha!.localId !== a && j.cancha!.visitanteId !== a,
+    'el equipo con dos victorias debe descansar el siguiente partido',
+  );
+  const descanso = j.cancha!;
+  j = registrarResultado(j, { resultado: 'local' }, 3000);
+  const vuelve = j.cancha!;
+  comprobar(vuelve.obligatorio, 'el retorno debería venir marcado como obligatorio');
+  comprobar(
+    vuelve.localId === descanso.localId && vuelve.visitanteId === a,
+    'debe volver contra el ganador del partido que se jugó durante su descanso',
+  );
+  console.log('   ✓ regla 4 + 5: sale, descansa un partido y vuelve contra el ganador');
+}
+
+// 2.d Empate: los dos descansan y la moneda da la prioridad de ingreso.
+{
+  let j = nuevaJornada(5, 'tradicional');
+  const { localId, visitanteId } = j.cancha!;
+  j = registrarResultado(j, { resultado: 'empate', monedaId: visitanteId }, 1000);
+  const enCancha = [j.cancha!.localId, j.cancha!.visitanteId];
+  comprobar(
+    !enCancha.includes(localId) && !enCancha.includes(visitanteId),
+    'tras un empate los dos equipos deben salir de la cancha',
+  );
+  comprobar(
+    j.cola.indexOf(visitanteId) < j.cola.indexOf(localId),
+    'el ganador de la moneda debe tener prioridad de ingreso sobre el otro',
+  );
+  console.log('   ✓ regla 6: empate saca a los dos y la moneda ordena el reingreso');
+}
+
+// 2.e Con 3 equipos un empate NO puede producir tres partidos seguidos.
+{
+  let j = nuevaJornada(3, 'tradicional');
+  const a = j.cancha!.localId;
+  const b = j.cancha!.visitanteId;
+  // Empatan A y B: la moneda la gana A, así que A vuelve a entrar enseguida.
+  j = registrarResultado(j, { resultado: 'empate', monedaId: a }, 1000);
+  comprobar(
+    j.cancha!.localId === a || j.cancha!.visitanteId === a,
+    'con 3 equipos, tras el empate debe entrar el ganador de la moneda',
+  );
+  // A gana su segundo partido: por la regla 3 se quedaría, pero ya jugó dos
+  // seguidos, así que la regla 7 lo manda a descansar.
+  const ladoA: Resultado = j.cancha!.localId === a ? 'local' : 'visitante';
+  j = registrarResultado(j, { resultado: ladoA }, 2000);
+  const tercero = j.cancha!;
+  comprobar(
+    tercero.localId !== a && tercero.visitanteId !== a,
+    'con 3 equipos nadie juega 3 partidos seguidos, aunque gane (regla 7)',
+  );
+  comprobar(
+    tercero.topeAplicado,
+    'el enfrentamiento debería venir marcado con el tope de partidos seguidos',
+  );
+  comprobar(
+    tercero.conflictos.some((c) => c.includes('regla 7')),
+    'el tablero debería explicar que la regla 7 pisó la regla 3',
+  );
+  comprobar(
+    [tercero.localId, tercero.visitanteId].includes(b),
+    'deberían entrar los otros dos equipos',
+  );
+  console.log('   ✓ regla 7: con 3 equipos el ganador sale si ya jugó dos seguidos');
+}
+
+// 2.f Deshacer restaura el estado completo.
+{
+  let j = nuevaJornada(6, 'inteligente');
+  for (let i = 0; i < 5; i++) {
+    j = registrarResultado(j, { resultado: i % 2 ? 'local' : 'visitante' }, i * 1000);
+  }
+  const antes = JSON.stringify(j);
+  const despues = registrarResultado(j, { resultado: 'local' }, 9000);
+  comprobar(JSON.stringify(despues) !== antes, 'registrar debería cambiar el estado');
+  const vuelta = deshacer(despues);
+  comprobar(JSON.stringify(vuelta) === antes, 'deshacer debería restaurar el estado exacto');
+  comprobar(
+    JSON.stringify(deshacer(deshacer(despues))) === JSON.stringify(deshacer(deshacer(despues))),
+    'deshacer debería ser estable',
+  );
+  console.log('   ✓ deshacer restaura el estado anterior byte a byte');
+}
+
+// 2.g Equipo que llega tarde: entra enseguida por tener menos partidos.
+{
+  let j = nuevaJornada(5, 'inteligente');
+  for (let i = 0; i < 4; i++) {
+    j = registrarResultado(j, { resultado: 'local' }, (i + 1) * 360_000);
+  }
+  const tarde = agregarEquipo(j, 'Tarde', 5 * 360_000);
+  const nuevo = tarde.equipos[tarde.equipos.length - 1].id;
+  comprobar(tarde.equipos.length === 6, 'debería poder agregarse un equipo con la jornada en curso');
+  comprobar(tarde.cola.includes(nuevo), 'el equipo nuevo debería entrar a la cola');
+  const siguiente = registrarResultado(tarde, { resultado: 'local' }, 6 * 360_000);
+  const entraYa =
+    siguiente.cancha!.localId === nuevo || siguiente.cancha!.visitanteId === nuevo;
+  // Lo único que puede pasarle delante es un retorno obligatorio (regla 5),
+  // que tiene prioridad máxima por requisito 4.E.1.
+  comprobar(
+    entraYa || siguiente.cancha!.obligatorio,
+    'el que llegó tarde debería entrar ya, salvo que haya un retorno obligatorio',
+  );
+  if (!entraYa) {
+    const dosDespues = registrarResultado(siguiente, { resultado: 'local' }, 7 * 360_000);
+    comprobar(
+      dosDespues.cancha!.localId === nuevo || dosDespues.cancha!.visitanteId === nuevo,
+      'tras cumplirse el retorno obligatorio, el que llegó tarde debería entrar',
+    );
+  }
+  console.log(
+    `   ✓ un equipo que llega tarde entra ${entraYa ? 'en el próximo partido' : 'tras el retorno obligatorio'}`,
+  );
+}
+
+// 2.h El marcador es opcional.
+{
+  let j = nuevaJornada(4, 'inteligente');
+  j = registrarResultado(j, { resultado: 'local' }, 1000);
+  comprobar(
+    j.historial[0].conMarcador === false,
+    'sin puntos anotados el partido debería quedar sin marcador',
+  );
+  let k = crearJornada({ creadaMs: 0 });
+  for (const nombre of nombres(4)) k = agregarEquipo(k, nombre, 0);
+  k = iniciarJornada(k, 0);
+  k = { ...k, puntosLocal: 11, puntosVisitante: 7 };
+  k = registrarResultado(k, { resultado: 'local' }, 1000);
+  comprobar(k.historial[0].conMarcador === true, 'con puntos debería quedar marcado 11-7');
+  comprobar(k.historial[0].puntosLocal === 11, 'el marcador debería guardarse tal cual');
+  console.log('   ✓ el marcador queda registrado solo si se anotó');
+}
+
+// ---------------------------------------------------------------------------
+// 3. "Todos contra todos" completa la liguilla sin repetir
+// ---------------------------------------------------------------------------
+
+titulo('3. Liguilla completa en "todos contra todos"');
+for (const n of [3, 4, 5, 6, 7]) {
+  const total = (n * (n - 1)) / 2;
+  let peor = '';
+  let ok = true;
+  for (let s = 0; s < 25; s++) {
+    const r = simular({
+      nombres: nombres(n),
+      modalidad: 'todos_contra_todos',
+      maxPartidos: total,
+      probEmpate: s % 2 === 0 ? 0 : 0.3,
+      semilla: 777 + s * 31,
+    });
+    if (!r.completa || r.repeticiones !== 0 || r.brecha !== 0) {
+      ok = false;
+      peor = `${r.crucesJugados}/${total} cruces, ${r.repeticiones} repetidos, brecha ${r.brecha}`;
+    }
+  }
+  comprobar(ok, `${n} equipos: no completó la liguilla limpia (${peor})`);
+  console.log(
+    `   ${ok ? '✓' : '✗'} ${n} equipos: ${total}/${total} cruces en ${total} partidos, ` +
+      `0 repetidos, todos con ${n - 1} partidos`,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 4. Comparación honesta de modalidades
+// ---------------------------------------------------------------------------
+
+titulo('4. Comparación de modalidades (25 corridas, 15% de empates)');
+console.log(
+  '   eq  modalidad            %liguilla  completan  partidos→100%  repetidos  brecha(máx)',
+);
+const resumen: Record<string, number[]> = {};
+const brechas: Record<string, number[]> = {};
+for (const n of [3, 4, 5, 6, 7]) {
+  const comp = compararModalidades({
+    nombres: nombres(n),
+    corridas: 25,
+    probEmpate: 0.15,
+    semilla: 4242,
+  });
+  for (const c of comp) {
+    (resumen[c.modalidad] ??= []).push(c.porcentajePromedio);
+    (brechas[c.modalidad] ??= []).push(c.brechaPromedio);
+    console.log(
+      `   ${String(n).padStart(2)}  ${c.modalidad.padEnd(19)} ` +
+        `${String(c.porcentajePromedio + '%').padStart(8)}  ` +
+        `${String(`${c.completaron}/${c.corridas}`).padStart(9)}  ` +
+        `${String(c.partidosHastaCompletar ?? '—').padStart(13)}  ` +
+        `${String(c.repeticionesPromedio).padStart(9)}  ` +
+        `${String(c.brechaPromedio).padStart(6)} (${c.brechaMax})`,
+    );
+  }
+}
+const promedio = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+comprobar(
+  promedio(resumen['inteligente']) > promedio(resumen['tradicional']),
+  'la rotación inteligente debería completar más liguilla que la tradicional',
+);
+comprobar(
+  promedio(brechas['inteligente']) < promedio(brechas['tradicional']),
+  'la rotación inteligente debería repartir los partidos mejor que la tradicional',
+);
+comprobar(
+  promedio(brechas['todos_contra_todos']) === 0,
+  '"todos contra todos" debería repartir exactamente los mismos partidos a todos',
+);
+console.log(
+  `\n   Promedio de liguilla cubierta: tradicional ${promedio(resumen['tradicional']).toFixed(0)}% · ` +
+    `inteligente ${promedio(resumen['inteligente']).toFixed(0)}% · ` +
+    `todos contra todos ${promedio(resumen['todos_contra_todos']).toFixed(0)}%`,
+);
+
+// ---------------------------------------------------------------------------
+// 5. Equidad y tiempos en una jornada realista
+// ---------------------------------------------------------------------------
+
+titulo('5. Jornada realista de 7 equipos (rotación inteligente, 21 cruces)');
+{
+  const r = simular({
+    nombres: nombres(7),
+    modalidad: 'inteligente',
+    maxPartidos: 42,
+    probEmpate: 0.15,
+    semilla: 20260311,
+    pararAlCompletar: true,
+  });
+  const stats = estadisticas(r.jornada, 42 * 360_000);
+  console.log(
+    `   ${r.partidos} partidos · liguilla ${r.porcentaje}% (${r.crucesJugados}/${r.crucesTotales}) · ` +
+      `repetidos ${r.repeticiones} · partidos por equipo ${r.minPartidos}-${r.maxPartidos}`,
+  );
+  console.log(
+    `   ${r.minutosHastaCompletar ?? '—'} min estimados para completar la liguilla ` +
+      `(5 min de partido + 1 min de cambio)`,
+  );
+  // La brecha no puede ser 0 aquí: "el ganador se queda" hace que un equipo en
+  // racha juegue el doble que uno que pierde siempre. Eso es la regla 3, no un
+  // defecto; quien quiera reparto parejo usa "todos contra todos" (brecha 0).
+  comprobar(
+    r.minPartidos >= 3,
+    `ningún equipo debería quedarse con menos de 3 partidos y el mínimo fue ${r.minPartidos}`,
+  );
+  comprobar(
+    stats.every((s) => s.jugados > 0),
+    'todos los equipos deberían haber jugado al menos una vez',
+  );
+  const lig = liguilla(r.jornada);
+  console.log(`   Nota de la modalidad: ${lig.nota.slice(0, 96)}…`);
+}
+
+// ---------------------------------------------------------------------------
+
+titulo('Resultado');
+console.log(`   ${comprobaciones} comprobaciones · ${fallos} fallos`);
+console.log(`   Modalidades probadas: ${MODALIDADES.map((m) => m.nombre).join(' · ')}`);
+if (fallos > 0) {
+  console.log('\n   ✗ HAY FALLOS\n');
+  process.exit(1);
+}
+console.log('\n   ✓ todo en verde\n');

@@ -1,0 +1,383 @@
+// Vista única de Pichanga Control. Lo importante (partido, siguiente, cola,
+// liguilla y estadísticas) está siempre a la vista; las pestañas de abajo son
+// para lo que se consulta de vez en cuando.
+'use client';
+
+import { useRef, useState } from 'react';
+import Image from 'next/image';
+import Link from 'next/link';
+import { BotonPantalla } from '@/components/BotonPantalla';
+import { useMantenerPantalla } from '@/lib/wake-lock';
+import {
+  cerrarJornada,
+  reabrirJornada,
+  reiniciarJornada,
+  renombrarJornada,
+} from '@/lib/pichanga-control/motor';
+import { jornadaDemo } from '@/lib/pichanga-control/simulador';
+import { MODALIDADES, type Jornada } from '@/lib/pichanga-control/tipos';
+import { PanelEstadisticas, PanelHistorial, PanelMatriz } from './PanelesDatos';
+import { PanelCola, PanelLiguilla, PanelSiguiente } from './PanelesRotacion';
+import { PanelSimulador } from './PanelSimulador';
+import { RegistroEquipos } from './RegistroEquipos';
+import { Tablero } from './Tablero';
+import { BotonTactil, Chip, Panel } from './piezas';
+import { useAhora, usePichanga } from './usePichanga';
+
+type Pestana = 'matriz' | 'historial' | 'equipos' | 'simulador' | 'jornadas';
+
+const PESTANAS: { id: Pestana; texto: string; icono: string }[] = [
+  { id: 'matriz', texto: 'Matriz', icono: '🔢' },
+  { id: 'historial', texto: 'Historial', icono: '📜' },
+  { id: 'equipos', texto: 'Equipos y reglas', icono: '👥' },
+  { id: 'simulador', texto: 'Simulador', icono: '🧪' },
+  { id: 'jornadas', texto: 'Jornadas', icono: '🗂' },
+];
+
+export function PichangaControl() {
+  const { listo, jornadas, jornada, aplicar, crear, importar, elegir, eliminar } = usePichanga();
+  const [pestana, setPestana] = useState<Pestana>('matriz');
+  const [sonido, setSonido] = useState(true);
+  const [pantalla, setPantalla] = useState(true);
+  const [modoTv, setModoTv] = useState(false);
+  const raiz = useRef<HTMLDivElement>(null);
+  const wake = useMantenerPantalla(pantalla);
+
+  const corriendo = jornada?.reloj.corriendo ?? false;
+  const ahora = useAhora(corriendo ? 250 : 1000);
+
+  function pantallaCompleta() {
+    const el = raiz.current;
+    if (!el) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen();
+      setModoTv(false);
+    } else {
+      void el.requestFullscreen?.();
+      setModoTv(true);
+    }
+  }
+
+  return (
+    <div
+      ref={raiz}
+      className="min-h-full bg-[#060d1c] bg-[radial-gradient(ellipse_at_top,#132a52_0%,#070e1e_55%,#04080f_100%)] text-zinc-100"
+    >
+      <header className="sticky top-0 z-20 border-b border-white/10 bg-[#070e1e]/90 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-2">
+          <Link href="/dashboard" className="flex shrink-0 items-center gap-2" title="Volver">
+            <Image src="/cmt_insignia.png" alt="CMT" width={1500} height={1500} className="h-8 w-8" />
+          </Link>
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate font-[family-name:var(--font-orbitron)] text-sm font-black uppercase tracking-wider text-orange-400">
+              Pichanga Control
+            </h1>
+            {jornada && (
+              <p className="truncate text-[11px] text-zinc-400">
+                {jornada.nombre} ·{' '}
+                {MODALIDADES.find((m) => m.id === jornada.modalidad)?.nombre}
+                {jornada.esDemo && ' · demostración'}
+              </p>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {jornada?.esDemo && <Chip tono="ambar">DEMO</Chip>}
+            <button
+              onClick={() => setSonido((s) => !s)}
+              title={sonido ? 'Silenciar la bocina y los beeps' : 'Activar sonido'}
+              aria-label="Sonido"
+              className="h-9 w-9 rounded-full bg-white/5 ring-1 ring-white/15"
+            >
+              {sonido ? '🔊' : '🔇'}
+            </button>
+            <BotonPantalla
+              estado={wake.estado}
+              activo={pantalla}
+              onToggle={() => setPantalla((p) => !p)}
+              onReintentar={wake.reintentar}
+            />
+            <button
+              onClick={pantallaCompleta}
+              title="Pantalla completa (modo TV)"
+              aria-label="Pantalla completa"
+              className="h-9 w-9 rounded-full bg-white/5 ring-1 ring-white/15"
+            >
+              ⛶
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-6xl space-y-4 px-4 py-4">
+        {!listo ? (
+          <p className="py-20 text-center text-sm text-zinc-500">Cargando…</p>
+        ) : !jornada ? (
+          <Bienvenida
+            jornadas={jornadas}
+            onNueva={() => crear()}
+            onDemo={() => importar(jornadaDemo())}
+            onAbrir={elegir}
+          />
+        ) : !jornada.iniciada ? (
+          <>
+            <RegistroEquipos j={jornada} aplicar={aplicar} />
+            <PanelSimulador j={jornada} onCargar={importar} />
+            <PanelJornadas
+              jornadas={jornadas}
+              activa={jornada}
+              onNueva={() => crear()}
+              onDemo={() => importar(jornadaDemo())}
+              onAbrir={elegir}
+              onEliminar={eliminar}
+              aplicar={aplicar}
+            />
+          </>
+        ) : (
+          <>
+            {jornada.cerrada && (
+              <p className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-center text-sm">
+                Jornada cerrada (solo lectura).{' '}
+                <button
+                  onClick={() => aplicar((x) => reabrirJornada(x))}
+                  className="text-orange-400 underline"
+                >
+                  Reabrir
+                </button>
+              </p>
+            )}
+
+            <div className="grid gap-4 lg:grid-cols-3">
+              <div className="lg:col-span-3">
+                <Tablero
+                  j={jornada}
+                  aplicar={aplicar}
+                  ahora={ahora}
+                  sonido={sonido}
+                  modoTv={modoTv}
+                />
+              </div>
+              <PanelSiguiente j={jornada} ahora={ahora} />
+              <PanelCola j={jornada} ahora={ahora} />
+              {!modoTv && <PanelLiguilla j={jornada} />}
+            </div>
+
+            {!modoTv && (
+              <>
+                <PanelEstadisticas j={jornada} ahora={ahora} />
+
+                <nav className="flex gap-1.5 overflow-x-auto pb-1">
+                  {PESTANAS.map((p) => (
+                    <button
+                      key={p.id}
+                      onClick={() => setPestana(p.id)}
+                      className={`shrink-0 rounded-full px-3 py-2 text-xs font-semibold ring-1 transition ${
+                        pestana === p.id
+                          ? 'bg-orange-600 text-white ring-orange-400/60'
+                          : 'bg-white/5 text-zinc-300 ring-white/15 hover:bg-white/10'
+                      }`}
+                    >
+                      <span className="mr-1">{p.icono}</span>
+                      {p.texto}
+                    </button>
+                  ))}
+                </nav>
+
+                {pestana === 'matriz' && <PanelMatriz j={jornada} />}
+                {pestana === 'historial' && <PanelHistorial j={jornada} aplicar={aplicar} />}
+                {pestana === 'equipos' && <RegistroEquipos j={jornada} aplicar={aplicar} />}
+                {pestana === 'simulador' && <PanelSimulador j={jornada} onCargar={importar} />}
+                {pestana === 'jornadas' && (
+                  <PanelJornadas
+                    jornadas={jornadas}
+                    activa={jornada}
+                    onNueva={() => crear()}
+                    onDemo={() => importar(jornadaDemo())}
+                    onAbrir={elegir}
+                    onEliminar={eliminar}
+                    aplicar={aplicar}
+                  />
+                )}
+              </>
+            )}
+          </>
+        )}
+      </main>
+
+      {!modoTv && (
+        <footer className="mx-auto max-w-6xl px-4 pb-10 text-center text-[11px] text-zinc-600">
+          Todo se guarda en este dispositivo (sin cuenta y sin internet). CMT BasketBall Club.
+        </footer>
+      )}
+    </div>
+  );
+}
+
+function Bienvenida({
+  jornadas,
+  onNueva,
+  onDemo,
+  onAbrir,
+}: {
+  jornadas: Jornada[];
+  onNueva: () => void;
+  onDemo: () => void;
+  onAbrir: (id: string) => void;
+}) {
+  return (
+    <div className="space-y-4">
+      <Panel>
+        <h2 className="font-[family-name:var(--font-orbitron)] text-xl font-bold">
+          Pichanga de los domingos 🏀
+        </h2>
+        <p className="mt-2 text-sm leading-relaxed text-zinc-300">
+          Registra los equipos conforme van llegando y después solo marca quién ganó cada partido.
+          El sistema decide quién juega, quién espera, quién descansa, quién vuelve y qué cruces
+          faltan para que todos se enfrenten entre sí.
+        </p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <BotonTactil tono="solido-naranja" onClick={onNueva} className="py-4">
+            + Nueva jornada
+          </BotonTactil>
+          <BotonTactil tono="zinc" onClick={onDemo} className="py-4">
+            Ver una demostración
+          </BotonTactil>
+        </div>
+      </Panel>
+      {jornadas.length > 0 && (
+        <Panel titulo="Jornadas guardadas" icono="🗂">
+          <ul className="space-y-2">
+            {jornadas.map((j) => (
+              <li key={j.id}>
+                <button
+                  onClick={() => onAbrir(j.id)}
+                  className="w-full rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-left hover:border-white/25"
+                >
+                  <span className="text-sm font-semibold">{j.nombre}</span>
+                  <span className="ml-2 text-[11px] text-zinc-400">
+                    {j.equipos.length} equipos · {j.historial.length} partidos
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+    </div>
+  );
+}
+
+function PanelJornadas({
+  jornadas,
+  activa,
+  onNueva,
+  onDemo,
+  onAbrir,
+  onEliminar,
+  aplicar,
+}: {
+  jornadas: Jornada[];
+  activa: Jornada;
+  onNueva: () => void;
+  onDemo: () => void;
+  onAbrir: (id: string) => void;
+  onEliminar: (id: string) => void;
+  aplicar: (f: (j: Jornada, nowMs: number) => Jornada) => void;
+}) {
+  const [nombre, setNombre] = useState(activa.nombre);
+  return (
+    <Panel titulo="Jornadas" icono="🗂">
+      <div className="flex flex-wrap gap-2">
+        <BotonTactil tono="solido-naranja" onClick={onNueva} className="px-3 py-2 text-xs">
+          + Nueva
+        </BotonTactil>
+        <BotonTactil tono="zinc" onClick={onDemo} className="px-3 py-2 text-xs">
+          Cargar demostración
+        </BotonTactil>
+        {activa.iniciada && !activa.cerrada && (
+          <BotonTactil
+            tono="ambar"
+            className="px-3 py-2 text-xs"
+            onClick={() => aplicar((x, now) => cerrarJornada(x, now))}
+          >
+            Cerrar jornada
+          </BotonTactil>
+        )}
+        {activa.iniciada && (
+          <BotonTactil
+            tono="rojo"
+            className="px-3 py-2 text-xs"
+            onClick={() => {
+              if (
+                window.confirm(
+                  '¿Borrar todos los resultados y empezar de nuevo con los mismos equipos?',
+                )
+              ) {
+                aplicar((x, now) => reiniciarJornada(x, now));
+              }
+            }}
+          >
+            Reiniciar resultados
+          </BotonTactil>
+        )}
+      </div>
+
+      <div className="mt-4 flex gap-2">
+        <input
+          value={nombre}
+          onChange={(e) => setNombre(e.target.value)}
+          onBlur={() => aplicar((x) => renombrarJornada(x, nombre))}
+          maxLength={40}
+          className="min-w-0 flex-1 rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-sm outline-none focus:border-orange-500/60"
+          placeholder="Nombre de la jornada"
+        />
+        <BotonTactil
+          tono="zinc"
+          className="px-3 py-2 text-xs"
+          onClick={() => aplicar((x) => renombrarJornada(x, nombre))}
+        >
+          Renombrar
+        </BotonTactil>
+      </div>
+
+      <ul className="mt-4 space-y-2">
+        {jornadas.map((j) => {
+          const esta = j.id === activa.id;
+          return (
+            <li
+              key={j.id}
+              className={`flex items-center gap-2 rounded-xl border px-3 py-2 ${
+                esta ? 'border-orange-500/60 bg-orange-600/10' : 'border-white/10 bg-black/20'
+              }`}
+            >
+              <button onClick={() => onAbrir(j.id)} className="min-w-0 flex-1 text-left">
+                <p className="truncate text-sm font-semibold">{j.nombre}</p>
+                <p className="text-[11px] text-zinc-400">
+                  {new Date(j.creadaMs).toLocaleDateString('es-PE', {
+                    day: '2-digit',
+                    month: 'short',
+                    year: 'numeric',
+                  })}{' '}
+                  · {j.equipos.length} equipos · {j.historial.length} partidos
+                </p>
+              </button>
+              {j.esDemo && <Chip tono="ambar">demo</Chip>}
+              {!j.iniciada && <Chip tono="zinc">sin iniciar</Chip>}
+              {j.cerrada && <Chip tono="verde">cerrada</Chip>}
+              <button
+                onClick={() => {
+                  if (window.confirm(`¿Eliminar "${j.nombre}"? No se puede recuperar.`)) {
+                    onEliminar(j.id);
+                  }
+                }}
+                aria-label={`Eliminar ${j.nombre}`}
+                className="rounded-lg bg-white/5 px-2 py-1 text-xs"
+              >
+                🗑️
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </Panel>
+  );
+}

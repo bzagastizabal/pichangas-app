@@ -15,6 +15,7 @@ const grupos = [
       { href: '/admin/pagos', label: 'Pagos', icon: '💳' },
       { href: '/admin/publicaciones', label: 'Publicaciones', icon: '📰' },
       { href: '/admin/marcadores', label: 'Marcadores', icon: '🏀' },
+      { href: '/pichanga-control', label: 'Pichanga Control', icon: '🔀' },
       { href: '/admin/voces', label: 'Voces', icon: '🎭' },
       { href: '/admin/sonidos', label: 'Sonidos', icon: '🔊' },
       { href: '/admin/torneos', label: 'Torneos', icon: '🏆' },

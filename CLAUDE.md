@@ -173,6 +173,55 @@ decide si la pichanga se realiza o se cancela.)
     pre-vinculado (`?partido=<pid>&torneo=<tid>`).
   - MovimientoForm acepta `torneoInicial`/`partidoInicial`; la página /admin/movimientos/nuevo
     lee `?torneo` y `?partido` y trae solo los partidos del torneo seleccionado.
+- **Fase 11 (COMPLETA):** Utilitario **Pichanga Control** (`/pichanga-control`) — vista aparte
+  para organizar la pichanga del domingo: registra equipos por orden de llegada y el sistema
+  decide quién juega, quién espera, quién descansa y qué cruces faltan.
+  - **100% cliente**: el estado vive en `localStorage` (`pichanga-control.v1`), sin BD ni sesión.
+    Funciona en la cancha sin señal. `lib/pichanga-control/almacen.ts` esconde la persistencia
+    tras la interfaz `Repositorio`: cambiar a Supabase no toca el motor ni los componentes.
+  - **Lógica separada de la UI**: `lib/pichanga-control/` (tipos, motor, simulador, almacen) son
+    funciones PURAS que reciben `nowMs` — nada de `Date.now()` adentro. Por eso el simulador
+    corre una jornada entera en milisegundos y las pruebas son deterministas.
+  - **Reglas modeladas**: 1) orden de llegada; 2) 5 min, 11 puntos o 6-0; 3) gana y te quedas;
+    4) dos victorias EN CANCHA y sales; 5) descansas un partido y vuelves contra el ganador;
+    6) empate = los dos salen y la moneda da prioridad de ingreso; **7) con EXACTAMENTE 3
+    equipos nadie juega más de 2 partidos seguidos**. La 7 no es la 4 con otro nombre: con 3
+    equipos un empate devuelve a la cancha a uno de los que empataron (solo queda uno esperando),
+    así que podría jugar tres corridos aunque formalmente "salió". Con 4+ la cola lo evita sola.
+  - **Mínimo 3 equipos** para iniciar (`MINIMO_EQUIPOS`), y se pueden **agregar equipos con la
+    jornada en curso** (llegan tarde todos los domingos): entran al final de la cola y, por tener
+    menos partidos jugados, el motor los hace entrar enseguida.
+  - **Marcador OPCIONAL**: `reglas.llevarMarcador` apaga los botones de puntos, y cada partido
+    guarda `conMarcador` para que el historial distinga "11–7" de "sin marcador" en vez de
+    mentir un 0-0. Sin marcador no existen los cierres por 11 puntos ni por 6-0.
+  - **Tres modalidades**: `tradicional` (cola pura, repetidos permitidos), `todos_contra_todos`
+    (la cancha se vacía cada partido; completa la liguilla en exactamente n(n-1)/2 partidos sin
+    repetir) y `inteligente` (el ganador se queda MIENTRAS le queden cruces nuevos; si ya jugó
+    contra todos los que esperan, sale para abrir un cruce pendiente).
+  - **Prioridad de selección**: retorno obligatorio → no repetir cruces mientras haya pendientes
+    → el que no acaba de jugar → menos partidos jugados → más tiempo esperando → orden de
+    llegada. Cada propuesta viaja con `codigo`, `motivo`, `reglas[]` y `conflictos[]`: cuando dos
+    reglas chocan, el tablero dice cuál se pisó y qué alternativa se tomó, en vez de decidir en
+    silencio. `topeAplicado` y `sinDescanso` marcan los dos casos legibles por máquina.
+  - **`previsiones()`** calcula el siguiente enfrentamiento para CADA resultado posible (gana A,
+    gana B, empate con cada cara de la moneda) corriendo el motor sobre copias, así el tablero
+    avisa a los equipos antes de que termine el partido.
+  - **Deshacer** con pila de instantáneas (`MAX_DESHACER`), que NO se persiste: al recargar, el
+    historial queda cerrado (guardarla multiplicaría el tamaño del localStorage).
+  - Detalle fino: el retorno se consume al ARMAR la propuesta, no al registrarla, para que el que
+    vuelve no aparezca "descansando" mientras juega; `retornoTras()` se lo devuelve si un ajuste
+    manual o un cambio de modalidad lo saca de la cancha antes de jugar.
+  - **Pruebas**: `npm run probar:rotacion` (`scripts/probar-rotacion.ts` + `tsconfig.pruebas.json`)
+    corre ~121.000 comprobaciones sobre jornadas aleatorias con 3, 4, 5, 6 y 7 equipos y las tres
+    modalidades, verificando después de CADA partido la partición cancha/cola/descanso, el tope
+    de rachas, el descanso y retorno exactos, la regla 7 y que no se repita un cruce habiendo
+    pendientes. Encontró dos bugs reales: un equipo contado dos veces al consumir el retorno, y
+    que tras un empate uno de los dos podía reentrar de inmediato (de ahí el criterio
+    `jugoElUltimo`, que además bajó la jornada tipo de 29 a 25 partidos y la brecha de 5 a 2).
+  - Medido con 25 corridas por modalidad: liguilla cubierta **92% tradicional · 100% inteligente ·
+    100% todos contra todos**; brecha de partidos por equipo **5.8 / 2.7 / 0**. La tradicional NO
+    garantiza liguilla completa y la UI lo dice en vez de prometerlo.
+
 - **Fase 9 (EN CURSO):** Utilitario **Marcador** de baloncesto independiente (no se asocia a
   eventos).
   - SQL 21: tabla `marcadores` con tiempo (`reloj_inicio` + `reloj_restante_ms` = SSOT que evita

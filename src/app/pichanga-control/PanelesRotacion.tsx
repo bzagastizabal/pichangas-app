@@ -1,0 +1,166 @@
+// Paneles que rodean al tablero: qué viene después (para cada resultado
+// posible), cola de espera por prioridad, equipo con retorno pendiente y
+// avance de la liguilla.
+'use client';
+
+import {
+  crucesPendientes,
+  estadisticas,
+  formatearDuracion,
+  liguilla,
+  nombreDe,
+  previsiones,
+} from '@/lib/pichanga-control/motor';
+import type { Jornada } from '@/lib/pichanga-control/tipos';
+import { Chip, Panel, Vacio } from './piezas';
+
+export function PanelSiguiente({ j, ahora }: { j: Jornada; ahora: number }) {
+  const ramas = previsiones(j, ahora);
+  return (
+    <Panel titulo="Siguiente enfrentamiento" icono="⏭">
+      {ramas.length === 0 ? (
+        <Vacio>Se verá cuando haya un partido en cancha.</Vacio>
+      ) : (
+        <ul className="space-y-2">
+          {ramas.map((r, i) => (
+            <li key={i} className="rounded-xl border border-white/10 bg-black/20 px-3 py-2">
+              <p className="text-[11px] uppercase tracking-wide text-zinc-400">{r.etiqueta}</p>
+              {r.prop ? (
+                <>
+                  <p className="mt-0.5 font-[family-name:var(--font-orbitron)] text-sm">
+                    <span className="text-orange-300">{nombreDe(j, r.prop.localId)}</span>
+                    <span className="mx-2 text-zinc-500">vs</span>
+                    <span className="text-sky-300">{nombreDe(j, r.prop.visitanteId)}</span>
+                  </p>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {r.prop.obligatorio && <Chip tono="violeta">🔁 Retorno obligatorio</Chip>}
+                    {r.prop.nuevoCruce ? (
+                      <Chip tono="verde">✨ Cruce nuevo</Chip>
+                    ) : (
+                      <Chip tono="ambar">♻️ {r.prop.repeticiones + 1}ª vez</Chip>
+                    )}
+                    {r.prop.topeAplicado && <Chip tono="rojo">🛑 Tope de 2 seguidos</Chip>}
+                    {r.prop.sinDescanso && <Chip tono="ambar">⚠ Sin descanso</Chip>}
+                  </div>
+                </>
+              ) : (
+                <p className="mt-0.5 text-sm text-amber-200">
+                  No se podría armar partido: faltan equipos disponibles.
+                </p>
+              )}
+              {r.nota && <p className="mt-1 text-[11px] text-zinc-500">{r.nota}</p>}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="mt-3 text-[11px] text-zinc-500">
+        El sistema recalcula esto en cuanto registras el resultado: no hace falta elegir nada.
+      </p>
+    </Panel>
+  );
+}
+
+export function PanelCola({ j, ahora }: { j: Jornada; ahora: number }) {
+  const stats = estadisticas(j, ahora);
+  const enCola = stats
+    .filter((s) => s.posicionCola != null)
+    .sort((a, b) => (a.posicionCola ?? 0) - (b.posicionCola ?? 0));
+  const descansando = stats.filter((s) => s.descansando);
+  return (
+    <Panel
+      titulo="Cola de espera"
+      icono="⏳"
+      extra={<Chip tono="zinc">{enCola.length} esperando</Chip>}
+    >
+      {enCola.length === 0 && descansando.length === 0 ? (
+        <Vacio>Nadie esperando.</Vacio>
+      ) : (
+        <ol className="space-y-1.5">
+          {enCola.map((s) => (
+            <li
+              key={s.equipo.id}
+              className="flex items-center gap-2 rounded-lg border border-white/10 bg-black/20 px-2 py-1.5"
+            >
+              <span className="w-6 text-center font-[family-name:var(--font-orbitron)] text-xs text-sky-300">
+                {s.posicionCola}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-sm">{s.equipo.nombre}</span>
+              {s.topeSeguidos && <Chip tono="rojo" titulo="Regla 7: jugó 2 seguidos">🛑</Chip>}
+              <span className="text-[11px] text-zinc-400" title="Tiempo esperando">
+                {formatearDuracion(s.tiempoEsperaSeg)}
+              </span>
+              <span
+                className="w-14 text-right text-[11px] text-zinc-500"
+                title="Partidos jugados"
+              >
+                {s.jugados} PJ
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {descansando.map((s) => (
+        <div
+          key={s.equipo.id}
+          className="mt-2 rounded-xl border border-violet-400/40 bg-violet-500/10 px-3 py-2"
+        >
+          <p className="text-sm font-semibold text-violet-100">🔁 {s.equipo.nombre}</p>
+          <p className="text-[11px] text-violet-200/80">
+            Ganó dos consecutivas: descansa este partido y vuelve enfrentando al ganador.
+          </p>
+        </div>
+      ))}
+    </Panel>
+  );
+}
+
+export function PanelLiguilla({ j }: { j: Jornada }) {
+  const lig = liguilla(j);
+  const pendientes = crucesPendientes(j);
+  return (
+    <Panel
+      titulo="Liguilla"
+      icono="🎯"
+      extra={
+        <Chip tono={lig.completa ? 'verde' : 'zinc'}>
+          {lig.crucesJugados}/{lig.crucesTotales} cruces
+        </Chip>
+      }
+    >
+      <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/10">
+        <div
+          className={`h-full rounded-full transition-all ${
+            lig.completa ? 'bg-emerald-500' : 'bg-orange-500'
+          }`}
+          style={{ width: `${lig.porcentaje}%` }}
+        />
+      </div>
+      <p className="mt-2 text-sm">
+        <b className="font-[family-name:var(--font-orbitron)]">{lig.porcentaje}%</b> de los cruces
+        posibles
+        {lig.repeticiones > 0 && (
+          <span className="text-zinc-400"> · {lig.repeticiones} partidos repetidos</span>
+        )}
+      </p>
+      {pendientes.length > 0 && (
+        <details className="mt-2">
+          <summary className="cursor-pointer text-[11px] text-sky-300">
+            {pendientes.length === 1
+              ? 'Ver el cruce que falta'
+              : `Ver los ${pendientes.length} cruces que faltan`}
+          </summary>
+          <ul className="mt-2 grid gap-1 text-[11px] text-zinc-400 sm:grid-cols-2">
+            {pendientes.map(([a, b]) => (
+              <li key={`${a}-${b}`}>
+                {nombreDe(j, a)} <span className="text-zinc-600">vs</span> {nombreDe(j, b)}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      <p className="mt-3 rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-[11px] leading-relaxed text-zinc-400">
+        {lig.nota}
+      </p>
+    </Panel>
+  );
+}
