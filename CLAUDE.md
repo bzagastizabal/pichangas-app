@@ -283,6 +283,47 @@ decide si la pichanga se realiza o se cancela.)
     abre la más reciente** si no hay ninguna activa en el dispositivo. Es lo que permite seguir
     el domingo desde otro celular, pero sorprende si uno espera la pantalla de bienvenida: para
     empezar de cero hay que crear una jornada nueva desde la pestaña Jornadas.
+  - **Color de chaleco por equipo** (`Equipo.color` + `COLORES_EQUIPO`, 10 colores): en la cancha
+    los equipos se nombran por el color ("ganan los rojos"), así que el color acompaña al nombre
+    en todas las vistas y **viaja hasta la TV** (`marcadores.color_local`/`color_visitante`, que
+    ya existían: sin migración). Paleta FIJA en vez de selector libre — son los chalecos que hay
+    en la bolsa, y diez puntos se tocan con una mano mientras llega gente. Se reparte solo
+    (`colorLibre` toma el primero sin usar) y se cambia en dos toques. Detalles:
+    - El hex va en estilo EN LÍNEA (nombre del equipo, borde del lado, botón "Ganó X"): Tailwind
+      no arma clases en runtime. Las clases de la paleta (`bg-pink-500`…) están escritas
+      completas en `tipos.ts` para que el JIT las encuentre; verificado en el CSS compilado.
+    - El negro se proyecta como gris `#71717a`: el negro de verdad desaparece sobre el fondo del
+      marcador. Y el botón "Ganó X" lleva texto negro sobre blanco y amarillo.
+    - Las jornadas guardadas antes de esto reciben la paleta por orden de llegada en
+      `normalizarJornada`, no todas el mismo color.
+  - **Los puntos pasaron a ser COMPARTIDOS** (antes solo pichanga → marcador). Si el que anota
+    está en el panel del marcador o en el link de operador, el tablero adopta esa cuenta. Sin
+    esto el partido se registraba 0-0 y el historial decía "sin marcador": pasó un 12-12 que se
+    perdió. Las dos direcciones van por "qué cambió", no por "qué difiere", y cada una lleva su
+    ref: `puntosVistos` (último valor visto en la fila) dispara la adopción, `puntosLocales`
+    (último valor visto en el tablero) dispara el empujón. Con la regla ingenua —empujar cuando
+    difiere— el 12-12 aparecía y se borraba solo un segundo después: en el render en el que se
+    adopta, el efecto espejo todavía tiene los puntos viejos del tablero y los devolvía al
+    marcador. Se vio en pantalla antes de entenderlo.
+  - **Los avisos ya no dependen de que el equipo tenga voz instalada**. Cascada:
+    `reproducirClip` (pack) → `anunciarVoz` (voz del sistema) → `avisoDeRespaldo` (campanadas).
+    `anunciarVoz` ahora devuelve boolean y `hayVozDelSistema()` detecta el catálogo vacío:
+    `speechSynthesis.speak()` NO falla sin motor de voz, simplemente no suena, y eso pasa en
+    Chrome sobre Linux sin speech-dispatcher y en navegadores de TV — justo donde se proyecta.
+    Medido en un Chrome recién instalado: **0 voces**. El respaldo es una campanada por minuto
+    restante (3 min = tres notas, se cuentan de oído) y un doble agudo para los hitos de
+    segundos, en onda triangular para que no se confunda con el beep cuadrado del final.
+    - `<DestelloHito/>`: el hito recién anunciado se pinta en grande ("3 MIN") unos 2,5 s. En una
+      cancha con eco el aviso que no se oye al menos se ve.
+    - **Prueba de sonido a distancia**: `🔈 Probar el aviso` en la barra emite `{t:'probar'}` por
+      el canal fast y el visor **contesta** `{t:'audio', ok}` con el estado de su audio. El botón
+      distingue tres cosas que antes se veían igual desde el celular: suena, la TV tiene el audio
+      bloqueado (falta tocar su pantalla) o nadie tiene abierto el marcador. Es el fallo de campo
+      más probable: el navegador no deja sonar nada hasta el primer gesto, y a la TV nadie la toca.
+  - **El simulador se mudó a `/pichanga-control/simulador`**: compartía pantalla con la jornada en
+    curso (pestaña + panel antes de iniciar) y era cuestión de tiempo que un "abrir como demo" se
+    llevara por delante la jornada de verdad. La ruta nueva usa `usePichanga(null)` —nunca sube
+    nada— y solo lee la jornada activa para ofrecer "usar mis equipos".
 
 - **Fase 9 (EN CURSO):** Utilitario **Marcador** de baloncesto independiente (no se asocia a
   eventos).

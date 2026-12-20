@@ -19,20 +19,18 @@ import { jornadaDemo } from '@/lib/pichanga-control/simulador';
 import { MODALIDADES, type Jornada } from '@/lib/pichanga-control/tipos';
 import { PanelEstadisticas, PanelHistorial, PanelMatriz, ResumenJornada } from './PanelesDatos';
 import { PanelCola, PanelLiguilla, PanelSiguiente } from './PanelesRotacion';
-import { PanelSimulador } from './PanelSimulador';
 import { RegistroEquipos } from './RegistroEquipos';
 import { Tablero } from './Tablero';
 import { BotonTactil, Chip, Panel, plural, type Tono } from './piezas';
 import { useEnlaceMarcador, type Enlace } from './useEnlaceMarcador';
 import { useAhora, usePichanga, type Sync } from './usePichanga';
 
-type Pestana = 'matriz' | 'historial' | 'equipos' | 'simulador' | 'jornadas';
+type Pestana = 'matriz' | 'historial' | 'equipos' | 'jornadas';
 
 const PESTANAS: { id: Pestana; texto: string; icono: string }[] = [
   { id: 'matriz', texto: 'Matriz', icono: '🔢' },
   { id: 'historial', texto: 'Historial', icono: '📜' },
   { id: 'equipos', texto: 'Equipos y reglas', icono: '👥' },
-  { id: 'simulador', texto: 'Simulador', icono: '🧪' },
   { id: 'jornadas', texto: 'Jornadas', icono: '🗂' },
 ];
 
@@ -134,7 +132,6 @@ export function PichangaControl({
         ) : !jornada.iniciada ? (
           <>
             <RegistroEquipos j={jornada} aplicar={aplicar} />
-            <PanelSimulador j={jornada} onCargar={importar} />
             <PanelJornadas
               jornadas={jornadas}
               activa={jornada}
@@ -215,7 +212,6 @@ export function PichangaControl({
                 {pestana === 'matriz' && <PanelMatriz j={jornada} />}
                 {pestana === 'historial' && <PanelHistorial j={jornada} aplicar={aplicar} />}
                 {pestana === 'equipos' && <RegistroEquipos j={jornada} aplicar={aplicar} />}
-                {pestana === 'simulador' && <PanelSimulador j={jornada} onCargar={importar} />}
                 {pestana === 'jornadas' && (
                   <PanelJornadas
                     jornadas={jornadas}
@@ -274,7 +270,17 @@ function Bienvenida({
           <BotonTactil tono="zinc" onClick={onDemo} className="py-4">
             Ver una demostración
           </BotonTactil>
+          <Link
+            href="/pichanga-control/simulador"
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-white/5 px-4 py-4 text-sm font-semibold ring-1 ring-white/15 hover:bg-white/10"
+          >
+            🧪 Simulador
+          </Link>
         </div>
+        <p className="mt-2 text-[11px] text-zinc-500">
+          El simulador corre jornadas de prueba en una pantalla aparte: sirve para elegir la
+          modalidad y no se mezcla con la jornada real.
+        </p>
       </Panel>
       {jornadas.length > 0 && (
         <Panel titulo="Jornadas guardadas" icono="🗂">
@@ -326,6 +332,12 @@ function PanelJornadas({
         <BotonTactil tono="zinc" onClick={onDemo} className="px-3 py-2 text-xs">
           Cargar demostración
         </BotonTactil>
+        <Link
+          href="/pichanga-control/simulador"
+          className="inline-flex items-center justify-center rounded-xl bg-white/5 px-3 py-2 text-xs font-semibold ring-1 ring-white/15 hover:bg-white/10"
+        >
+          🧪 Simulador
+        </Link>
         {activa.iniciada && !activa.cerrada && (
           <BotonTactil
             tono="ambar"
@@ -445,6 +457,15 @@ function ChipSync({ sync, onReintentar }: { sync: Sync; onReintentar: () => void
  * (marcador enlazado) y cerrar la jornada. Antes el cierre estaba enterrado en
  * la pestaña de jornadas, que es el último sitio donde uno lo busca.
  */
+// Resultado de la prueba de sonido remota, en el idioma del domingo.
+const TEXTO_PRUEBA: Record<string, string> = {
+  nada: '🔈 Probar el aviso',
+  esperando: '🔈 Probando…',
+  sonando: '✓ Está sonando en la TV',
+  bloqueado: '⚠ Toca la pantalla de la TV',
+  sin_respuesta: '⚠ Nadie tiene abierto el marcador',
+};
+
 function BarraEnlaces({
   j,
   enlace,
@@ -542,6 +563,14 @@ function BarraEnlaces({
             onClick={() => copiar(`${window.location.origin}/marcador/${enlace.slug}`, 'marcador')}
           >
             {copiado === 'marcador' ? '✓ Copiado' : 'Copiar enlace'}
+          </BotonTactil>
+          <BotonTactil
+            tono={enlace.pruebaTv === 'bloqueado' || enlace.pruebaTv === 'sin_respuesta' ? 'ambar' : 'zinc'}
+            className="px-3 py-2 text-xs"
+            titulo="Suena el aviso de 30 s en el equipo que proyecta, para comprobar el volumen antes de empezar"
+            onClick={enlace.probarAvisos}
+          >
+            {TEXTO_PRUEBA[enlace.pruebaTv ?? 'nada']}
           </BotonTactil>
           <button
             onClick={enlace.desenlazar}

@@ -6,9 +6,9 @@ import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
-import { formatearReloj, nombreDe, restanteMs } from '@/lib/pichanga-control/motor';
+import { colorDe, formatearReloj, nombreDe, restanteMs } from '@/lib/pichanga-control/motor';
 import { aJornada, type FilaJornada } from '@/lib/pichanga-control/remoto';
-import { MODALIDADES, type Jornada } from '@/lib/pichanga-control/tipos';
+import { colorEquipo, MODALIDADES, type Jornada } from '@/lib/pichanga-control/tipos';
 import {
   PanelEstadisticas,
   PanelHistorial,
@@ -152,16 +152,16 @@ function PartidoEnVivo({ j, ahora }: { j: Jornada; ahora: number }) {
         </div>
         <Equipo
           nombre={nombreDe(j, cancha.localId)}
+          color={colorDe(j, cancha.localId)}
           puntos={j.puntosLocal}
           conMarcador={conMarcador}
-          tono="naranja"
           className="sm:col-start-1 sm:row-start-1"
         />
         <Equipo
           nombre={nombreDe(j, cancha.visitanteId)}
+          color={colorDe(j, cancha.visitanteId)}
           puntos={j.puntosVisitante}
           conMarcador={conMarcador}
-          tono="cielo"
           className="sm:col-start-3 sm:row-start-1"
         />
       </div>
@@ -171,21 +171,26 @@ function PartidoEnVivo({ j, ahora }: { j: Jornada; ahora: number }) {
 
 function Equipo({
   nombre,
+  color,
   puntos,
   conMarcador,
-  tono,
   className,
 }: {
   nombre: string;
+  color: string;
   puntos: number;
   conMarcador: boolean;
-  tono: 'naranja' | 'cielo';
   className?: string;
 }) {
-  const color = tono === 'naranja' ? 'text-orange-300' : 'text-sky-300';
+  const c = colorEquipo(color);
   return (
-    <div className={`rounded-2xl border border-white/10 bg-black/20 px-3 py-3 text-center ${className ?? ''}`}>
-      <p className={`truncate text-lg font-bold sm:text-xl ${color}`}>{nombre}</p>
+    <div
+      className={`rounded-2xl border px-3 py-3 text-center ${className ?? ''}`}
+      style={{ borderColor: `${c.hex}55`, backgroundColor: `${c.hex}12` }}
+    >
+      <p className="truncate text-lg font-bold sm:text-xl" style={{ color: c.hex }}>
+        {nombre}
+      </p>
       {conMarcador && (
         <p className="font-[family-name:var(--font-orbitron)] text-4xl font-black tabular-nums text-white sm:text-5xl">
           {puntos}

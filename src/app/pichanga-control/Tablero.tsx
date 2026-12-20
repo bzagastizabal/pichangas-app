@@ -8,6 +8,7 @@ import {
   fijarEnfrentamiento,
   finPorRegla,
   formatearReloj,
+  colorDe,
   nombreDe,
   partidoEmpezado,
   pausa,
@@ -15,6 +16,7 @@ import {
   restanteMs,
   sumarPuntos,
 } from '@/lib/pichanga-control/motor';
+import { colorEquipo } from '@/lib/pichanga-control/tipos';
 import type { CodigoDecision, Jornada, Lado } from '@/lib/pichanga-control/tipos';
 import { Avisos, BotonTactil, Chip, Panel, type Tono } from './piezas';
 import type { Enlace } from './useEnlaceMarcador';
@@ -260,6 +262,7 @@ export function Tablero({
 
         <LadoEquipo
           nombre={local}
+          color={colorDe(j, cancha.localId)}
           tono="naranja"
           puntos={j.puntosLocal}
           conMarcador={marcador}
@@ -272,6 +275,7 @@ export function Tablero({
         />
         <LadoEquipo
           nombre={visitante}
+          color={colorDe(j, cancha.visitanteId)}
           tono="cielo"
           puntos={j.puntosVisitante}
           conMarcador={marcador}
@@ -358,23 +362,21 @@ export function Tablero({
         </div>
       ) : (
         <div className="mt-4 grid gap-2 sm:grid-cols-3">
-          <BotonTactil
-            tono="solido-naranja"
-            className="py-4"
+          {/* El boton se pinta del color del chaleco: a la hora de anotar el
+              resultado uno busca el color, no el lado de la pantalla. */}
+          <BotonGanador
+            nombre={local}
+            color={colorDe(j, cancha.localId)}
             onClick={() => registrar('local')}
-          >
-            Ganó {local}
-          </BotonTactil>
+          />
           <BotonTactil tono="ambar" className="py-4" onClick={() => setEmpate({ ganadorId: null, girando: false })}>
             🪙 Empate
           </BotonTactil>
-          <BotonTactil
-            tono="solido-cielo"
-            className="py-4"
+          <BotonGanador
+            nombre={visitante}
+            color={colorDe(j, cancha.visitanteId)}
             onClick={() => registrar('visitante')}
-          >
-            Ganó {visitante}
-          </BotonTactil>
+          />
         </div>
       )}
 
@@ -387,8 +389,36 @@ export function Tablero({
   );
 }
 
+function BotonGanador({
+  nombre,
+  color,
+  onClick,
+}: {
+  nombre: string;
+  color: string;
+  onClick: () => void;
+}) {
+  const c = colorEquipo(color);
+  // Texto oscuro sobre los chalecos claros (blanco, amarillo): el blanco
+  // sobre blanco no se lee ni con sol de frente.
+  const claro = color === 'blanco' || color === 'amarillo';
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-4 text-sm font-semibold ring-1 transition active:scale-[0.97] ${
+        claro ? 'text-black' : 'text-white'
+      }`}
+      style={{ backgroundColor: c.hex, borderColor: c.hex }}
+    >
+      Ganó {nombre}
+    </button>
+  );
+}
+
 function LadoEquipo({
   nombre,
+  color,
   tono,
   puntos,
   conMarcador,
@@ -400,6 +430,7 @@ function LadoEquipo({
   className = '',
 }: {
   nombre: string;
+  color: string;
   tono: 'naranja' | 'cielo';
   puntos: number;
   conMarcador: boolean;
@@ -410,14 +441,19 @@ function LadoEquipo({
   tamNombre: string;
   className?: string;
 }) {
-  const color = tono === 'naranja' ? 'text-orange-400' : 'text-sky-300';
-  const borde =
-    tono === 'naranja'
-      ? 'border-orange-500/40 bg-orange-600/10'
-      : 'border-sky-500/40 bg-sky-600/10';
+  // El color manda sobre el lado: en la cancha se grita "los rojos", no "el
+  // local". Va en estilo en linea porque el hex sale de la paleta en runtime
+  // y Tailwind no arma clases al vuelo.
+  const c = colorEquipo(color);
   return (
-    <div className={`rounded-2xl border p-3 text-center ${borde} ${ganando ? 'ring-2 ring-emerald-400/60' : ''} ${className}`}>
-      <p className={`font-[family-name:var(--font-orbitron)] font-bold uppercase ${tamNombre} ${color}`}>
+    <div
+      className={`rounded-2xl border p-3 text-center ${ganando ? 'ring-2 ring-emerald-400/60' : ''} ${className}`}
+      style={{ borderColor: `${c.hex}66`, backgroundColor: `${c.hex}14` }}
+    >
+      <p
+        className={`font-[family-name:var(--font-orbitron)] font-bold uppercase ${tamNombre}`}
+        style={{ color: c.hex }}
+      >
         {nombre}
       </p>
       {conMarcador && (

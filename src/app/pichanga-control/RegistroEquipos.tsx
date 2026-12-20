@@ -6,7 +6,9 @@
 import { useState } from 'react';
 import {
   agregarEquipo,
+  cambiarColorEquipo,
   cambiarModalidad,
+  colorLibre,
   fijarReglas,
   iniciarJornada,
   moverEquipo,
@@ -16,12 +18,14 @@ import {
   validarNombreEquipo,
 } from '@/lib/pichanga-control/motor';
 import {
+  colorEquipo,
   MINIMO_EQUIPOS,
   MODALIDADES,
+  type ColorEquipoId,
   type Jornada,
   type Modalidad,
 } from '@/lib/pichanga-control/tipos';
-import { BotonTactil, Chip, Panel } from './piezas';
+import { BotonTactil, Chip, Panel, PuntoColor, SelectorColor } from './piezas';
 
 export function RegistroEquipos({
   j,
@@ -34,8 +38,15 @@ export function RegistroEquipos({
   const [error, setError] = useState<string | null>(null);
   const [editando, setEditando] = useState<string | null>(null);
   const [borrador, setBorrador] = useState('');
+  // Color elegido a mano para el PROXIMO equipo. null = el que toque por
+  // paleta: lo normal es no tocarlo, y el que llega con chaleco rosado lo
+  // cambia en dos toques.
+  const [colorNuevo, setColorNuevo] = useState<ColorEquipoId | null>(null);
+  const [coloreando, setColoreando] = useState<string | null>(null);
   const enCurso = j.iniciada;
   const faltan = Math.max(0, MINIMO_EQUIPOS - j.equipos.length);
+  const usados = new Set(j.equipos.map((e) => e.color));
+  const colorSugerido = colorNuevo ?? colorLibre(j);
 
   function agregar() {
     const problema = validarNombreEquipo(j, nombre);
@@ -43,8 +54,9 @@ export function RegistroEquipos({
       setError(problema);
       return;
     }
-    aplicar((x, now) => agregarEquipo(x, nombre, now));
+    aplicar((x, now) => agregarEquipo(x, nombre, now, colorSugerido));
     setNombre('');
+    setColorNuevo(null);
     setError(null);
   }
 
@@ -83,6 +95,17 @@ export function RegistroEquipos({
           <BotonTactil tono="solido-naranja" onClick={agregar} disabled={!nombre.trim()}>
             Agregar
           </BotonTactil>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <span className="text-[11px] uppercase tracking-wide text-zinc-400">
+            Chaleco: <span className={colorEquipo(colorSugerido).texto}>{colorEquipo(colorSugerido).nombre}</span>
+          </span>
+          <SelectorColor
+            valor={colorSugerido}
+            usados={usados}
+            para="Próximo equipo"
+            onElegir={setColorNuevo}
+          />
         </div>
         {error && <p className="mt-2 text-xs text-red-300">{error}</p>}
         {enCurso && (
@@ -131,7 +154,17 @@ export function RegistroEquipos({
                   </>
                 ) : (
                   <>
-                    <span className="min-w-0 flex-1 truncate font-semibold">{e.nombre}</span>
+                    <button
+                      onClick={() => setColoreando((c) => (c === e.id ? null : e.id))}
+                      title={`Color: ${colorEquipo(e.color).nombre}`}
+                      aria-label={`Cambiar el color de ${e.nombre}`}
+                      className="shrink-0 rounded-full p-1 hover:bg-white/10"
+                    >
+                      <PuntoColor color={e.color} tam="grande" />
+                    </button>
+                    <span className={`min-w-0 flex-1 truncate font-semibold ${colorEquipo(e.color).texto}`}>
+                      {e.nombre}
+                    </span>
                     {!enCurso && (
                       <>
                         <button
@@ -185,6 +218,22 @@ export function RegistroEquipos({
             );
           })}
         </ol>
+        {coloreando && (
+          <div className="mt-2 rounded-xl border border-white/10 bg-black/30 p-3">
+            <p className="mb-2 text-[11px] uppercase tracking-wide text-zinc-400">
+              Color de {j.equipos.find((e) => e.id === coloreando)?.nombre}
+            </p>
+            <SelectorColor
+              valor={j.equipos.find((e) => e.id === coloreando)?.color ?? 'naranja'}
+              usados={usados}
+              para={`Pintar ${j.equipos.find((e) => e.id === coloreando)?.nombre ?? ''}`}
+              onElegir={(c) => {
+                aplicar((x) => cambiarColorEquipo(x, coloreando, c));
+                setColoreando(null);
+              }}
+            />
+          </div>
+        )}
         {j.equipos.length === 0 && (
           <p className="py-6 text-center text-sm text-zinc-500">
             Escribe el nombre del primer equipo que llegó.

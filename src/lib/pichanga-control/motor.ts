@@ -20,7 +20,9 @@ import {
   MINIMO_EQUIPOS,
   MAX_DESHACER,
   REGLAS_POR_DEFECTO,
+  COLORES_EQUIPO,
   type CodigoDecision,
+  type ColorEquipoId,
   type Enfrentamiento,
   type Equipo,
   type EstadisticaEquipo,
@@ -302,12 +304,38 @@ export function validarNombreEquipo(j: Jornada, nombre: string, idActual?: strin
  * curso lo mete al final de la cola (equipo que llegó tarde: pasa seguido los
  * domingos y dejarlo fuera obligaría a reiniciar la jornada).
  */
-export function agregarEquipo(j: Jornada, nombre: string, nowMs: number): Jornada {
+/**
+ * Primer color de la paleta que nadie esta usando. Si ya se acabaron (mas de
+ * 10 equipos) se reparte por orden de llegada, que al menos no deja dos
+ * seguidos iguales.
+ */
+export function colorLibre(j: Jornada): ColorEquipoId {
+  const usados = new Set(j.equipos.map((e) => e.color));
+  const libre = COLORES_EQUIPO.find((c) => !usados.has(c.id));
+  return libre ? libre.id : COLORES_EQUIPO[j.equipos.length % COLORES_EQUIPO.length].id;
+}
+
+export function cambiarColorEquipo(j: Jornada, id: string, color: ColorEquipoId): Jornada {
+  if (!j.equipos.some((e) => e.id === id && e.color !== color)) return j;
+  return { ...j, equipos: j.equipos.map((e) => (e.id === id ? { ...e, color } : e)) };
+}
+
+export function colorDe(j: Jornada, id: string): ColorEquipoId {
+  return j.equipos.find((e) => e.id === id)?.color ?? COLORES_EQUIPO[0].id;
+}
+
+export function agregarEquipo(
+  j: Jornada,
+  nombre: string,
+  nowMs: number,
+  color?: ColorEquipoId,
+): Jornada {
   if (validarNombreEquipo(j, nombre)) return j;
   const equipo: Equipo = {
     id: nuevoId(),
     nombre: nombre.trim(),
     orden: j.equipos.length + 1,
+    color: color ?? colorLibre(j),
   };
   const base: Jornada = {
     ...j,
@@ -442,6 +470,19 @@ export function sumarPuntos(j: Jornada, lado: Lado, n: number): Jornada {
     return { ...j, puntosLocal: Math.max(0, j.puntosLocal + n) };
   }
   return { ...j, puntosVisitante: Math.max(0, j.puntosVisitante + n) };
+}
+
+/**
+ * Escribe el marcador tal cual. Lo usa la adopcion desde el marcador de la TV:
+ * si el que anota esta en la pantalla grande (o en el link de operador), la
+ * cuenta buena es la suya y el tablero tiene que enterarse, o el partido se
+ * registra 0-0 como si nadie hubiera anotado.
+ */
+export function fijarPuntos(j: Jornada, local: number, visitante: number): Jornada {
+  const l = Math.max(0, Math.round(local));
+  const v = Math.max(0, Math.round(visitante));
+  if (j.puntosLocal === l && j.puntosVisitante === v) return j;
+  return { ...j, puntosLocal: l, puntosVisitante: v };
 }
 
 export function reiniciarPuntos(j: Jornada): Jornada {

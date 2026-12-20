@@ -6,7 +6,7 @@
 'use client';
 
 import Image from 'next/image';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/client';
 import { formatearReloj, msRestantes, type Marcador } from '@/lib/types';
@@ -32,6 +32,7 @@ import {
 import type { EfectoVisor } from '@/lib/sonidos';
 import {
   anunciarVoz,
+  avisoDeRespaldo,
   audioDesbloqueado,
   cargarPaqueteVoz,
   calentarVoz,
@@ -419,6 +420,26 @@ function AvisoAudio({ visible, bajoTitulo = false }: { visible: boolean; bajoTit
   );
 }
 
+/**
+ * Cartel del hito recién anunciado ("3 MINUTOS"). Acompaña al aviso de voz:
+ * en la cancha el sonido se pierde, el cartel no. Dura ~2.5 s y no tapa el
+ * reloj: va arriba, donde no compite con los dígitos grandes.
+ */
+function DestelloHito({ seg }: { seg: number | null }) {
+  if (seg == null) return null;
+  const texto = seg >= 60 && seg % 60 === 0 ? `${seg / 60} MIN` : `${seg} SEG`;
+  return (
+    <div className="pointer-events-none absolute inset-x-0 top-[12%] z-30 flex justify-center">
+      <span
+        className="animate-glow-soft rounded-2xl bg-black/50 px-6 py-2 font-[family-name:var(--font-orbitron)] font-black uppercase tracking-[0.2em] text-amber-300 ring-2 ring-amber-400/60"
+        style={{ fontSize: 'clamp(1.5rem, 6vmin, 5rem)' }}
+      >
+        {texto}
+      </span>
+    </div>
+  );
+}
+
 // Estado del sonido en un solo botón, usado por los tres layouts.
 //   🔊 verde  = suena.
 //   🔊 ámbar pulsante = está activado pero el navegador espera un toque en la
@@ -755,6 +776,41 @@ export function VisorMarcador({
   const lastSegRef = useRef<number>(Math.ceil(inicial.reloj_restante_ms / 1000));
   // Para disparar el clip "inicio" al pasar de pausa a marcha.
   const corriendoAntesRef = useRef<boolean>(inicial.reloj_corriendo);
+  // Hito recién anunciado: se pinta en grande unos segundos. En una cancha
+  // con eco y 20 personas gritando, el aviso que no se oye al menos se ve.
+  const [hito, setHito] = useState<number | null>(null);
+  const hitoRef = useRef<number | null>(null);
+
+  // Un hito, en un solo lugar: lo usa el cruce de segundo y la prueba remota.
+  // Cascada clip del pack > voz del sistema > campanadas, mas el cartel.
+  const sonarHito = useCallback((seg: number, repetir: number) => {
+    if (!reproducirClip(claveHito(seg), { veces: repetir })) {
+      if (!anunciarVoz(textoAviso(seg), { veces: repetir })) avisoDeRespaldo(seg, repetir);
+    }
+    hitoRef.current = seg;
+    setHito(seg);
+    window.setTimeout(() => {
+      if (hitoRef.current === seg) setHito(null);
+    }, 2600);
+  }, []);
+  // El canal rápido se suscribe una sola vez: la prueba remota llega ahí y
+  // necesita el estado de ESTE instante, por eso viaja en un ref.
+  const pruebaRef = useRef<(seg: number) => void>(() => {});
+  useEffect(() => {
+    const cfg = configAvisos(m);
+    pruebaRef.current = (seg: number) => {
+      // Contesta SIEMPRE, suene o no: el que probó necesita distinguir "la TV
+      // tiene el audio bloqueado" de "nadie abrió el marcador".
+      fastRef.current?.send({
+        type: 'broadcast',
+        event: 'ev',
+        payload: { t: 'audio', ok: sonidoOn && audioListo } satisfies EventoFast,
+      });
+      if (!sonidoOn) return;
+      void desbloquearAudio();
+      sonarHito(cfg.avisos.includes(seg) ? seg : (cfg.avisos[cfg.avisos.length - 1] ?? 30), cfg.repetir);
+    };
+  }, [m, sonidoOn, audioListo, sonarHito]);
 
   const { estado: estadoPantalla, reintentar: reintentarPantalla } =
     useMantenerPantalla(pantallaOn);
@@ -839,7 +895,12 @@ export function VisorMarcador({
     const chFast = supabase
       .channel(canalFast(inicial.id))
       .on('broadcast', { event: 'ev' }, ({ payload }) => {
-        setM((prev) => aplicarEventoFast(prev, payload as EventoFast));
+        const ev = payload as EventoFast;
+        if (ev.t === 'probar') {
+          pruebaRef.current(ev.seg);
+          return;
+        }
+        setM((prev) => aplicarEventoFast(prev, ev));
       })
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') fastRef.current = chFast;
@@ -953,9 +1014,7 @@ export function VisorMarcador({
         if (seg < lastSegRef.current && sonidoOn && m.reloj_corriendo) {
           // Con pack de voz suena el clip; si falta ese audio, voz del sistema.
           if (cfg.avisos.includes(seg)) {
-            if (!reproducirClip(claveHito(seg), { veces: cfg.repetir })) {
-              anunciarVoz(textoAviso(seg), { veces: cfg.repetir });
-            }
+            sonarHito(seg, cfg.repetir);
           } else if (seg >= 1 && seg <= cfg.cuentaVozDesde) {
             if (!reproducirClip(claveCuenta(seg))) anunciarVoz(numeroEnPalabras(seg));
           }
@@ -985,7 +1044,7 @@ export function VisorMarcador({
     return () => {
       if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
     };
-  }, [m, sonidoOn]);
+  }, [m, sonidoOn, sonarHito]);
 
   // Soundboard: el disparo lo valida el servidor (admin por sesión, operador
   // por clave) y vuelve como fila; el resto de visores se entera por Realtime.
@@ -1084,6 +1143,7 @@ export function VisorMarcador({
       >
         <MarcaAgua ancho="min(72vmin, 80vmax)" />
         <AvisoAudio visible={sonidoOn && !audioListo} bajoTitulo={Boolean(m.titulo)} />
+        <DestelloHito seg={hito} />
 
         {/* Botones flotantes — opacos mientras falte habilitar el audio, para
             que el 🔊 ámbar no se pierda al 40% en la esquina. */}
@@ -1206,6 +1266,7 @@ export function VisorMarcador({
       {/* Insignia CMT como marca de agua al centro */}
       <MarcaAgua />
       <AvisoAudio visible={sonidoOn && !audioListo} bajoTitulo={Boolean(m.titulo)} />
+      <DestelloHito seg={hito} />
 
       {/* Líneas de "cancha" decorativas */}
       <div

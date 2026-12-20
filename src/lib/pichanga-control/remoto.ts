@@ -185,6 +185,8 @@ export async function empujarMarcador(
     puntosVisitante?: number;
     duracionSeg?: number;
     titulo?: string;
+    colorLocal?: string;
+    colorVisitante?: string;
   },
 ): Promise<boolean> {
   const fila: Record<string, unknown> = {};
@@ -195,6 +197,9 @@ export async function empujarMarcador(
   if (datos.puntosVisitante != null) fila.puntos_visitante = Math.max(0, datos.puntosVisitante);
   if (datos.duracionSeg != null) fila.duracion_periodo_seg = Math.max(30, Math.round(datos.duracionSeg));
   if (datos.titulo != null) fila.titulo = datos.titulo.slice(0, 60) || null;
+  // El color del chaleco pinta el nombre en la pantalla grande.
+  if (datos.colorLocal != null) fila.color_local = datos.colorLocal;
+  if (datos.colorVisitante != null) fila.color_visitante = datos.colorVisitante;
   if (Object.keys(fila).length === 0) return true;
 
   const { error } = await createClient().from('marcadores').update(fila).eq('id', id);

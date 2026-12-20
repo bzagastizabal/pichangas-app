@@ -9,7 +9,14 @@
 // perder la jornada del domingo pasado.
 
 import { nuevoSlug } from './motor';
-import { REGLAS_POR_DEFECTO, type Jornada, type Modalidad, type Partido } from './tipos';
+import {
+  COLORES_EQUIPO,
+  REGLAS_POR_DEFECTO,
+  type Equipo,
+  type Jornada,
+  type Modalidad,
+  type Partido,
+} from './tipos';
 
 export const CLAVE_ALMACEN = 'pichanga-control.v1';
 export const VERSION = 1;
@@ -55,13 +62,16 @@ export function normalizarJornada(bruto: unknown): Jornada | null {
   const j = bruto as Record<string, unknown>;
   if (typeof j.id !== 'string' || !Array.isArray(j.equipos)) return null;
   const equipos = (j.equipos as unknown[])
-    .map((e, i) => {
+    .map((e, i): Equipo | null => {
       const o = (e ?? {}) as Record<string, unknown>;
-      return typeof o.id === 'string'
-        ? { id: o.id, nombre: texto(o.nombre, `Equipo ${i + 1}`), orden: num(o.orden, i + 1) }
-        : null;
+      if (typeof o.id !== 'string') return null;
+      // Jornadas guardadas antes de los colores: se reparte la paleta por
+      // orden de llegada en vez de pintarlas todas del mismo color.
+      const color = COLORES_EQUIPO.find((c) => c.id === o.color)?.id
+        ?? COLORES_EQUIPO[i % COLORES_EQUIPO.length].id;
+      return { id: o.id, nombre: texto(o.nombre, `Equipo ${i + 1}`), orden: num(o.orden, i + 1), color };
     })
-    .filter((e): e is { id: string; nombre: string; orden: number } => e != null);
+    .filter((e): e is Equipo => e != null);
   const reglasBrutas = (j.reglas ?? {}) as Record<string, unknown>;
   const historial = (Array.isArray(j.historial) ? j.historial : [])
     .filter((p): p is Partido => {

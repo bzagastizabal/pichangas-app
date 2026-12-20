@@ -8,11 +8,12 @@ import {
   estadisticas,
   formatearDuracion,
   liguilla,
+  colorDe,
   nombreDe,
   previsiones,
 } from '@/lib/pichanga-control/motor';
-import type { Jornada } from '@/lib/pichanga-control/tipos';
-import { Chip, Panel, Vacio } from './piezas';
+import { colorEquipo, type Jornada } from '@/lib/pichanga-control/tipos';
+import { Chip, Panel, PuntoColor, Vacio } from './piezas';
 
 export function PanelSiguiente({ j, ahora }: { j: Jornada; ahora: number }) {
   const ramas = previsiones(j, ahora);
@@ -27,10 +28,16 @@ export function PanelSiguiente({ j, ahora }: { j: Jornada; ahora: number }) {
               <p className="text-[11px] uppercase tracking-wide text-zinc-400">{r.etiqueta}</p>
               {r.prop ? (
                 <>
-                  <p className="mt-0.5 font-[family-name:var(--font-orbitron)] text-sm">
-                    <span className="text-orange-300">{nombreDe(j, r.prop.localId)}</span>
-                    <span className="mx-2 text-zinc-500">vs</span>
-                    <span className="text-sky-300">{nombreDe(j, r.prop.visitanteId)}</span>
+                  <p className="mt-0.5 flex flex-wrap items-center gap-1.5 font-[family-name:var(--font-orbitron)] text-sm">
+                    <PuntoColor color={colorDe(j, r.prop.localId)} />
+                    <span style={{ color: colorEquipo(colorDe(j, r.prop.localId)).hex }}>
+                      {nombreDe(j, r.prop.localId)}
+                    </span>
+                    <span className="mx-1 text-zinc-500">vs</span>
+                    <PuntoColor color={colorDe(j, r.prop.visitanteId)} />
+                    <span style={{ color: colorEquipo(colorDe(j, r.prop.visitanteId)).hex }}>
+                      {nombreDe(j, r.prop.visitanteId)}
+                    </span>
                   </p>
                   <div className="mt-1 flex flex-wrap gap-1">
                     {r.prop.obligatorio && <Chip tono="violeta">🔁 Retorno obligatorio</Chip>}
@@ -84,6 +91,7 @@ export function PanelCola({ j, ahora }: { j: Jornada; ahora: number }) {
               <span className="w-6 text-center font-[family-name:var(--font-orbitron)] text-xs text-sky-300">
                 {s.posicionCola}
               </span>
+              <PuntoColor color={s.equipo.color} />
               <span className="min-w-0 flex-1 truncate text-sm">{s.equipo.nombre}</span>
               {s.topeSeguidos && <Chip tono="rojo" titulo="Regla 7: jugó 2 seguidos">🛑</Chip>}
               <span className="text-[11px] text-zinc-400" title="Tiempo esperando">
@@ -104,7 +112,11 @@ export function PanelCola({ j, ahora }: { j: Jornada; ahora: number }) {
           key={s.equipo.id}
           className="mt-2 rounded-xl border border-violet-400/40 bg-violet-500/10 px-3 py-2"
         >
-          <p className="text-sm font-semibold text-violet-100">🔁 {s.equipo.nombre}</p>
+          <p className="flex items-center gap-2 text-sm font-semibold text-violet-100">
+            <span>🔁</span>
+            <PuntoColor color={s.equipo.color} />
+            {s.equipo.nombre}
+          </p>
           <p className="text-[11px] text-violet-200/80">
             Ganó dos consecutivas: descansa este partido y vuelve enfrentando al ganador.
           </p>
@@ -152,7 +164,9 @@ export function PanelLiguilla({ j }: { j: Jornada }) {
           <ul className="mt-2 grid gap-1 text-[11px] text-zinc-400 sm:grid-cols-2">
             {pendientes.map(([a, b]) => (
               <li key={`${a}-${b}`}>
-                {nombreDe(j, a)} <span className="text-zinc-600">vs</span> {nombreDe(j, b)}
+                <PuntoColor color={colorDe(j, a)} tam="chico" /> {nombreDe(j, a)}{' '}
+                <span className="text-zinc-600">vs</span>{' '}
+                <PuntoColor color={colorDe(j, b)} tam="chico" /> {nombreDe(j, b)}
               </li>
             ))}
           </ul>

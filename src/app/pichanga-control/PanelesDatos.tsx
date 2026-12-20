@@ -8,11 +8,12 @@ import {
   formatearDuracion,
   liguilla,
   matrizCruces,
+  colorDe,
   nombreDe,
   puedeDeshacer,
 } from '@/lib/pichanga-control/motor';
-import type { Jornada, MotivoFin } from '@/lib/pichanga-control/tipos';
-import { BotonTactil, Chip, Panel, Vacio, plural } from './piezas';
+import { colorEquipo, type Jornada, type MotivoFin } from '@/lib/pichanga-control/tipos';
+import { BotonTactil, Chip, Panel, PuntoColor, Vacio, plural } from './piezas';
 
 export function PanelMatriz({ j }: { j: Jornada }) {
   const { equipos, veces } = matrizCruces(j);
@@ -43,7 +44,7 @@ export function PanelMatriz({ j }: { j: Jornada }) {
               <tr key={a.id}>
                 <th className="sticky left-0 z-10 max-w-[7rem] truncate bg-[#0d1a33] p-1 text-left text-[11px] font-medium">
                   <span className="mr-1 text-sky-300/80">{a.orden}</span>
-                  {a.nombre}
+                  <PuntoColor color={a.color} tam="chico" /> {a.nombre}
                 </th>
                 {equipos.map((b, k) => {
                   const v = veces[i][k];
@@ -147,6 +148,7 @@ export function PanelEstadisticas({ j, ahora }: { j: Jornada; ahora: number }) {
               >
                 <td className="max-w-[9rem] truncate py-1.5 pr-2">
                   <span className="mr-1 text-[10px] text-sky-300/70">{s.equipo.orden}</span>
+                  <PuntoColor color={s.equipo.color} tam="chico" />{' '}
                   {s.equipo.nombre}
                   {s.enCancha && <span className="ml-1" title="En cancha">🏀</span>}
                   {s.descansando && <span className="ml-1" title="Descansando">🔁</span>}
@@ -250,9 +252,11 @@ export function PanelHistorial({
                     {p.numero}
                   </span>
                   <span
-                    className={`min-w-0 flex-1 truncate text-right ${ganoLocal ? 'font-bold text-orange-300' : 'text-zinc-400'}`}
+                    className={`flex min-w-0 flex-1 items-center justify-end gap-1.5 truncate text-right ${ganoLocal ? 'font-bold' : 'text-zinc-400'}`}
+                    style={ganoLocal ? { color: colorEquipo(colorDe(j, p.localId)).hex } : undefined}
                   >
                     {nombreDe(j, p.localId)}
+                    <PuntoColor color={colorDe(j, p.localId)} tam="chico" />
                   </span>
                   <span className="shrink-0 font-[family-name:var(--font-orbitron)] text-xs">
                     {p.conMarcador ? (
@@ -264,8 +268,10 @@ export function PanelHistorial({
                     )}
                   </span>
                   <span
-                    className={`min-w-0 flex-1 truncate ${ganoVis ? 'font-bold text-sky-300' : 'text-zinc-400'}`}
+                    className={`flex min-w-0 flex-1 items-center gap-1.5 truncate ${ganoVis ? 'font-bold' : 'text-zinc-400'}`}
+                    style={ganoVis ? { color: colorEquipo(colorDe(j, p.visitanteId)).hex } : undefined}
                   >
+                    <PuntoColor color={colorDe(j, p.visitanteId)} tam="chico" />
                     {nombreDe(j, p.visitanteId)}
                   </span>
                 </div>
@@ -373,7 +379,9 @@ export function ResumenJornada({ j, ahora }: { j: Jornada; ahora: number }) {
             {tabla.map((f, i) => (
               <tr key={f.equipo.id} className="border-t border-white/5">
                 <td className="py-1.5 pr-2 text-zinc-400">{MEDALLAS[i] ?? i + 1}</td>
-                <td className="py-1.5 pr-2 font-semibold">{f.equipo.nombre}</td>
+                <td className="py-1.5 pr-2 font-semibold">
+                  <PuntoColor color={f.equipo.color} tam="chico" /> {f.equipo.nombre}
+                </td>
                 <td className="py-1.5 pr-2 text-center tabular-nums text-zinc-300">{f.jugados}</td>
                 <td className="py-1.5 pr-2 text-center tabular-nums font-semibold text-emerald-300">
                   {f.ganados}

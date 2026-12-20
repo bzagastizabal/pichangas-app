@@ -3,6 +3,12 @@
 // para los datos. Tipografía Orbitron (ya cargada en el layout) para números.
 'use client';
 
+import {
+  COLORES_EQUIPO,
+  colorEquipo,
+  type ColorEquipoId,
+} from '@/lib/pichanga-control/tipos';
+
 export type Tono = 'naranja' | 'cielo' | 'ambar' | 'rojo' | 'verde' | 'zinc' | 'violeta';
 
 const TONOS: Record<Tono, string> = {
@@ -18,6 +24,66 @@ const TONOS: Record<Tono, string> = {
 /** "1 partido" / "2 partidos": el plural a mano se nota en una vista pública. */
 export function plural(n: number, singular: string, plural_?: string): string {
   return `${n} ${n === 1 ? singular : (plural_ ?? singular + 's')}`;
+}
+
+/**
+ * Punto del color del chaleco. En la cancha los equipos se reconocen por el
+ * color antes que por el nombre, asi que acompana al nombre en toda la vista.
+ */
+export function PuntoColor({
+  color,
+  tam = 'normal',
+}: {
+  color: string | null | undefined;
+  tam?: 'chico' | 'normal' | 'grande';
+}) {
+  const c = colorEquipo(color);
+  const medida =
+    tam === 'grande' ? 'h-4 w-4' : tam === 'chico' ? 'h-2 w-2' : 'h-2.5 w-2.5';
+  return (
+    <span
+      title={c.nombre}
+      aria-label={`Color ${c.nombre}`}
+      className={`inline-block shrink-0 rounded-full ring-1 ring-black/40 ${medida} ${c.punto}`}
+    />
+  );
+}
+
+/** Selector de los 10 colores de la bolsa de chalecos. */
+export function SelectorColor({
+  valor,
+  onElegir,
+  usados,
+  // Prefijo de la etiqueta accesible. Sin esto los dos selectores de la
+  // pantalla (el del proximo equipo y el de uno ya anotado) se llaman igual.
+  para = 'Chaleco',
+}: {
+  valor: string;
+  onElegir: (c: ColorEquipoId) => void;
+  usados?: Set<string>;
+  para?: string;
+}) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {COLORES_EQUIPO.map((c) => {
+        const activo = c.id === valor;
+        const ocupado = !activo && usados?.has(c.id);
+        return (
+          <button
+            key={c.id}
+            type="button"
+            onClick={() => onElegir(c.id)}
+            title={ocupado ? `${c.nombre} (ya lo usa otro equipo)` : c.nombre}
+            aria-label={`${para}: ${c.nombre}`}
+            aria-pressed={activo}
+            className={`h-7 w-7 rounded-full ring-2 transition ${c.punto} ${
+              activo ? `${c.borde} scale-110` : 'ring-black/40 hover:scale-105'
+            } ${ocupado ? 'opacity-35' : ''}`}
+          />
+        );
+      })}
+    </div>
+  );
 }
 
 export function Chip({

@@ -14,7 +14,15 @@ export type EventoFast =
   | { t: 'play';    nowMs: number }
   | { t: 'rReloj' }
   | { t: 'ajuste';  d: number; nowMs: number }
-  | { t: 'rShot';   seg: number; nowMs: number };
+  | { t: 'rShot';   seg: number; nowMs: number }
+  // Prueba de avisos a distancia: el organizador toca el boton en su celular
+  // y el aviso suena DONDE IMPORTA, en el equipo que proyecta. Antes la unica
+  // forma de probarlo era ir hasta la TV y tocar su pantalla.
+  | { t: 'probar';  seg: number }
+  // Respuesta del visor a la prueba: dice si el equipo que proyecta tiene el
+  // audio habilitado. Sin esto, "no suena" y "nadie tiene abierto el
+  // marcador" se ven igual desde el celular del organizador.
+  | { t: 'audio';   ok: boolean };
 
 export function canalFast(id: string): string {
   return `mk-fast:${id}`;
@@ -24,6 +32,11 @@ export function canalFast(id: string): string {
 // Si nuestra predicción diverge, postgres_changes corrige al llegar.
 export function aplicarEventoFast(m: Marcador, ev: EventoFast): Marcador {
   switch (ev.t) {
+    // No tocan el estado: son avisos entre pantallas, no datos del partido.
+    case 'probar':
+    case 'audio':
+      return m;
+
     case 'pts':
       return ev.eq === 'l'
         ? { ...m, puntos_local:     Math.max(0, m.puntos_local + ev.d) }

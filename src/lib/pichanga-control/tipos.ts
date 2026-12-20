@@ -68,7 +68,49 @@ export type Equipo = {
   id: string;
   nombre: string;
   orden: number; // orden de llegada, 1-based; no cambia durante la jornada
+  // Color del chaleco. En la cancha los equipos se reconocen por el color
+  // antes que por el nombre ("los rojos ganan"), asi que viaja hasta el
+  // marcador de la TV (`color_local`/`color_visitante`).
+  color: ColorEquipoId;
 };
+
+// Paleta fija en vez de color libre: son los chalecos que hay en la bolsa, y
+// un selector de 10 puntos se usa con una mano mientras llega gente. El `hex`
+// es lo unico que entiende el marcador; las clases de Tailwind tienen que
+// estar escritas completas porque el JIT no arma nombres de clase al vuelo.
+export type ColorEquipoId =
+  | 'naranja' | 'azul' | 'rojo' | 'verde' | 'amarillo'
+  | 'celeste' | 'morado' | 'rosado' | 'blanco' | 'negro';
+
+export type ColorEquipo = {
+  id: ColorEquipoId;
+  nombre: string;
+  hex: string; // lo que se manda al marcador
+  punto: string; // circulito relleno
+  texto: string; // nombre del equipo
+  borde: string; // anillo del selector activo
+};
+
+export const COLORES_EQUIPO: ColorEquipo[] = [
+  { id: 'naranja', nombre: 'Naranja', hex: '#f97316', punto: 'bg-orange-500', texto: 'text-orange-300', borde: 'ring-orange-400' },
+  { id: 'azul', nombre: 'Azul', hex: '#3b82f6', punto: 'bg-blue-500', texto: 'text-blue-300', borde: 'ring-blue-400' },
+  { id: 'rojo', nombre: 'Rojo', hex: '#ef4444', punto: 'bg-red-500', texto: 'text-red-300', borde: 'ring-red-400' },
+  { id: 'verde', nombre: 'Verde', hex: '#22c55e', punto: 'bg-green-500', texto: 'text-green-300', borde: 'ring-green-400' },
+  { id: 'amarillo', nombre: 'Amarillo', hex: '#eab308', punto: 'bg-yellow-400', texto: 'text-yellow-300', borde: 'ring-yellow-400' },
+  { id: 'celeste', nombre: 'Celeste', hex: '#38bdf8', punto: 'bg-sky-400', texto: 'text-sky-300', borde: 'ring-sky-400' },
+  { id: 'morado', nombre: 'Morado', hex: '#a855f7', punto: 'bg-purple-500', texto: 'text-purple-300', borde: 'ring-purple-400' },
+  { id: 'rosado', nombre: 'Rosado', hex: '#ec4899', punto: 'bg-pink-500', texto: 'text-pink-300', borde: 'ring-pink-400' },
+  { id: 'blanco', nombre: 'Blanco', hex: '#f1f5f9', punto: 'bg-slate-100', texto: 'text-slate-100', borde: 'ring-slate-200' },
+  // El negro de verdad desaparece sobre el fondo del marcador: se proyecta
+  // como gris para que el nombre se lea desde la tribuna.
+  { id: 'negro', nombre: 'Negro', hex: '#71717a', punto: 'bg-zinc-600', texto: 'text-zinc-300', borde: 'ring-zinc-400' },
+];
+
+export const COLOR_POR_DEFECTO: ColorEquipoId = 'naranja';
+
+export function colorEquipo(id: string | null | undefined): ColorEquipo {
+  return COLORES_EQUIPO.find((c) => c.id === id) ?? COLORES_EQUIPO[0];
+}
 
 export type Reglas = {
   duracionSeg: number; // 300 = 5 min corridos

@@ -3,9 +3,12 @@
 // avisos de voz, marca de agua, link de operador).
 //
 // Reparto de responsabilidades, para que no haya dos verdades:
-//   * NOMBRES y PUNTOS van en un sentido: pichanga -> marcador. Un efecto
-//     espeja el partido actual cada vez que cambia; la cuenta la lleva el
-//     tablero, que es quien conoce las reglas.
+//   * NOMBRES y COLORES van en un sentido: pichanga -> marcador. Los equipos
+//     y sus chalecos los decide el tablero, que es quien conoce la rotacion.
+//   * Los PUNTOS son compartidos. El tablero los empuja, pero si alguien anota
+//     desde el panel del marcador o desde el link de operador, aqui se ADOPTA
+//     esa cuenta: la alternativa era registrar el partido 0-0 (paso un 12-12
+//     que quedo en el historial como "sin marcador").
 //   * El RELOJ es compartido. Cada acción se aplica en local (el tablero tiene
 //     que seguir funcionando sin señal) y se manda a la RPC atómica
 //     `marcador_reloj`. Y al revés: si alguien edita el tiempo desde el dock
@@ -22,7 +25,9 @@ import { canalFast, type EventoFast } from '@/lib/marcador-broadcast';
 import {
   adoptarReloj,
   ajustarReloj,
+  colorDe,
   enlazarMarcador,
+  fijarPuntos,
   fijarRestante,
   nombreDe,
   pausa,
@@ -31,7 +36,7 @@ import {
   restanteMs,
 } from '@/lib/pichanga-control/motor';
 import { cargarMarcador, empujarMarcador, fijarVozMarcador } from '@/lib/pichanga-control/remoto';
-import type { Jornada } from '@/lib/pichanga-control/tipos';
+import { colorEquipo, type Jornada } from '@/lib/pichanga-control/tipos';
 import type { Marcador } from '@/lib/types';
 import { crearMarcadorDeJornada } from './acciones';
 
@@ -56,6 +61,11 @@ export type Enlace = {
   // Pack de voz de los avisos (SQL 37/43). null = voz sintetizada del sistema.
   vozPaqueteId: string | null;
   cambiarVoz: (vozPaqueteId: string | null) => void;
+  // Dispara un aviso de prueba EN LA TV desde el celular del organizador.
+  probarAvisos: () => void;
+  // Respuesta de esa prueba: suena / la TV tiene el audio bloqueado / nadie
+  // tiene el marcador abierto.
+  pruebaTv: 'esperando' | 'sonando' | 'bloqueado' | 'sin_respuesta' | null;
   trabajando: boolean;
   error: string | null;
 };
@@ -79,11 +89,22 @@ export function useEnlaceMarcador({
   const [caido, setCaido] = useState<string | null>(null);
   const [trabajando, setTrabajando] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pruebaTv, setPruebaTv] = useState<Enlace['pruebaTv']>(null);
+  const esperaPrueba = useRef<number | null>(null);
 
   const marcador = cache && cache.id === marcadorId ? cache.m : null;
   const canal = useRef<ReturnType<ReturnType<typeof createClient>['channel']> | null>(null);
   const ultimaAccion = useRef(0);
   const firmaPartido = useRef<string | null>(null);
+  // Ultimos puntos VISTOS en la fila del marcador. La adopcion se dispara
+  // porque la fila CAMBIO, no porque difiera del tablero: asi un empujon
+  // nuestro todavia en vuelo no se confunde con una anotacion ajena.
+  const puntosVistos = useRef<{ l: number; v: number } | null>(null);
+  // Y los ultimos puntos vistos EN EL TABLERO. El espejo empuja porque el
+  // tablero cambio, no porque difiera del marcador: en el render en el que se
+  // adopta una anotacion ajena, el espejo todavia ve los puntos viejos y los
+  // devolvia al marcador, borrando lo que acababa de llegar.
+  const puntosLocales = useRef<{ l: number; v: number } | null>(null);
 
   const estado: EstadoEnlace = !marcadorId
     ? 'sin_enlace'
@@ -119,7 +140,14 @@ export function useEnlaceMarcador({
       )
       .subscribe();
     canal.current = supabase.channel(canalFast(marcadorId));
-    canal.current.subscribe();
+    canal.current
+      .on('broadcast', { event: 'ev' }, ({ payload }: { payload: EventoFast }) => {
+        if (payload?.t !== 'audio') return;
+        if (esperaPrueba.current) window.clearTimeout(esperaPrueba.current);
+        setPruebaTv(payload.ok ? 'sonando' : 'bloqueado');
+        window.setTimeout(() => setPruebaTv(null), 6000);
+      })
+      .subscribe();
 
     return () => {
       vivo = false;
@@ -208,18 +236,42 @@ export function useEnlaceMarcador({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- solo reacciona a lo que llega del marcador
   }, [marcador, marcadorId, aplicar]);
 
-  // --- espejo del partido actual: nombres, puntos y duración ---
+  // --- adopción de puntos: anotaron desde el marcador, no desde aquí ---
+  useEffect(() => {
+    if (!marcador || !j) return;
+    const previos = puntosVistos.current;
+    const ahora = { l: marcador.puntos_local, v: marcador.puntos_visitante };
+    puntosVistos.current = ahora;
+    if (!previos) return; // primer vistazo: no hay cambio que adoptar
+    if (previos.l === ahora.l && previos.v === ahora.v) return;
+    if (ahora.l === j.puntosLocal && ahora.v === j.puntosVisitante) return;
+    aplicar((x) => fijarPuntos(x, ahora.l, ahora.v));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- solo reacciona a lo que llega del marcador
+  }, [marcador, aplicar]);
+
+  // --- espejo del partido actual: nombres, colores, puntos y duración ---
   useEffect(() => {
     if (!marcadorId || !marcador || !j) return;
     const cancha = j.cancha;
     const nl = cancha ? nombreDe(j, cancha.localId) : 'LOCAL';
     const nv = cancha ? nombreDe(j, cancha.visitanteId) : 'VISITANTE';
+    const cl = cancha ? colorEquipo(colorDe(j, cancha.localId)).hex : '#ffffff';
+    const cv = cancha ? colorEquipo(colorDe(j, cancha.visitanteId)).hex : '#ffffff';
     const cambios: Parameters<typeof empujarMarcador>[1] = {};
     if (nl !== marcador.nombre_local) cambios.nombreLocal = nl;
     if (nv !== marcador.nombre_visitante) cambios.nombreVisitante = nv;
-    if (j.puntosLocal !== marcador.puntos_local) cambios.puntosLocal = j.puntosLocal;
-    if (j.puntosVisitante !== marcador.puntos_visitante)
-      cambios.puntosVisitante = j.puntosVisitante;
+    if (cl !== marcador.color_local) cambios.colorLocal = cl;
+    if (cv !== marcador.color_visitante) cambios.colorVisitante = cv;
+    const propios = { l: j.puntosLocal, v: j.puntosVisitante };
+    const previos = puntosLocales.current;
+    puntosLocales.current = propios;
+    // La primera vuelta sí empuja: el marcador recién creado arranca en 0-0 y
+    // la jornada podría estar enlazándose a mitad de un partido.
+    const anotaronAqui = !previos || previos.l !== propios.l || previos.v !== propios.v;
+    if (anotaronAqui) {
+      if (propios.l !== marcador.puntos_local) cambios.puntosLocal = propios.l;
+      if (propios.v !== marcador.puntos_visitante) cambios.puntosVisitante = propios.v;
+    }
     if (j.reglas.duracionSeg !== marcador.duracion_periodo_seg)
       cambios.duracionSeg = j.reglas.duracionSeg;
     if (Object.keys(cambios).length === 0) return;
@@ -260,6 +312,8 @@ export function useEnlaceMarcador({
       titulo: j.nombre,
       nombreLocal: cancha ? nombreDe(j, cancha.localId) : 'LOCAL',
       nombreVisitante: cancha ? nombreDe(j, cancha.visitanteId) : 'VISITANTE',
+      colorLocal: cancha ? colorEquipo(colorDe(j, cancha.localId)).hex : undefined,
+      colorVisitante: cancha ? colorEquipo(colorDe(j, cancha.visitanteId)).hex : undefined,
       duracionSeg: j.reglas.duracionSeg,
       vozPaqueteId,
     })
@@ -292,6 +346,23 @@ export function useEnlaceMarcador({
     [marcadorId],
   );
 
+  /**
+   * Prueba de sonido a distancia. Antes la unica manera de saber si la TV
+   * tenia el audio habilitado era caminar hasta ella y tocar la pantalla; el
+   * domingo eso no pasa y el partido empieza mudo.
+   */
+  const probarAvisos = useCallback(() => {
+    setPruebaTv('esperando');
+    emitir({ t: 'probar', seg: 30 });
+    if (esperaPrueba.current) window.clearTimeout(esperaPrueba.current);
+    // Sin respuesta en 3 s no hay nadie escuchando: el marcador no está
+    // abierto en ninguna pantalla (o se quedó sin señal).
+    esperaPrueba.current = window.setTimeout(() => {
+      setPruebaTv('sin_respuesta');
+      window.setTimeout(() => setPruebaTv(null), 6000);
+    }, 3000);
+  }, [emitir]);
+
   const desenlazar = useCallback(() => {
     setCache(null);
     setCaido(null);
@@ -307,6 +378,8 @@ export function useEnlaceMarcador({
     desenlazar,
     vozPaqueteId: marcador?.voz_paquete_id ?? null,
     cambiarVoz,
+    probarAvisos,
+    pruebaTv,
     trabajando,
     error,
   };

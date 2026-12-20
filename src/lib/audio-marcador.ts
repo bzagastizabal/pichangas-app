@@ -351,9 +351,14 @@ function cargarVozPref(): void {
 export function anunciarVoz(
   texto: string,
   opciones?: { rate?: number; volumen?: number; veces?: number },
-): void {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+): boolean {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
   if (!vozPref) cargarVozPref();
+  // Sin motor de voz instalado, speak() no falla: no hace NADA. Pasa en Chrome
+  // sobre Linux (sin speech-dispatcher) y en varios navegadores de TV, que es
+  // justo donde se proyecta. Devolver false deja que el llamador avise igual
+  // con tonos en vez de quedarse mudo.
+  if (hayVozDelSistema() === false) return false;
   const veces = Math.max(1, Math.min(3, Math.round(opciones?.veces ?? 1)));
   window.speechSynthesis.cancel();
   for (let i = 0; i < veces; i++) {
@@ -363,6 +368,69 @@ export function anunciarVoz(
     u.volume = opciones?.volumen ?? 1;
     if (vozPref) u.voice = vozPref;
     window.speechSynthesis.speak(u);
+  }
+  return true;
+}
+
+/**
+ * ¿Este equipo tiene alguna voz instalada? null = todavía no se sabe (el
+ * catálogo llega async y dispara 'voiceschanged'); en la duda se intenta
+ * hablar, porque el caso normal es que sí haya.
+ */
+export function hayVozDelSistema(): boolean | null {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
+  const voces = window.speechSynthesis.getVoices();
+  if (voces.length > 0) return true;
+  return vocesConsultadas ? false : null;
+}
+
+let vocesConsultadas = false;
+if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+  // Una sola consulta tardía: si pasado un momento el catálogo sigue vacío,
+  // este equipo no tiene voces y no las va a tener.
+  window.setTimeout(() => {
+    vocesConsultadas = true;
+  }, 4000);
+  window.speechSynthesis.addEventListener('voiceschanged', () => {
+    vocesConsultadas = true;
+  });
+}
+
+/**
+ * Aviso de respaldo cuando no hay clip grabado NI voz del sistema: una
+ * campanada por minuto restante (3 min = tres notas), o un doble agudo
+ * ascendente para los hitos de segundos. Se puede contar de oído desde la
+ * tribuna y no se confunde con el beep por segundo del final.
+ */
+export function avisoDeRespaldo(seg: number, veces = 1): void {
+  const c = ctx;
+  if (!c || !unlocked) return;
+  const minutos = seg >= 60 && seg % 60 === 0 ? seg / 60 : 0;
+  const notas: { hz: number; dur: number }[] = minutos
+    ? Array.from({ length: Math.min(6, minutos) }, () => ({ hz: 784, dur: 0.18 }))
+    : [
+        { hz: 880, dur: 0.14 },
+        { hz: 1175, dur: 0.22 },
+      ];
+  let t = c.currentTime;
+  for (let r = 0; r < Math.max(1, Math.min(3, veces)); r++) {
+    for (const n of notas) {
+      const osc = c.createOscillator();
+      const gain = c.createGain();
+      // Triangular: timbre de campana, distinto del beep cuadrado del final.
+      osc.type = 'triangle';
+      osc.frequency.value = n.hz;
+      const v = volGeneral(0.5);
+      gain.gain.setValueAtTime(0, t);
+      gain.gain.linearRampToValueAtTime(v, t + 0.01);
+      gain.gain.setValueAtTime(v, t + n.dur - 0.04);
+      gain.gain.linearRampToValueAtTime(0, t + n.dur);
+      osc.connect(gain).connect(salida(c));
+      osc.start(t);
+      osc.stop(t + n.dur + 0.02);
+      t += n.dur + 0.08;
+    }
+    t += 0.2;
   }
 }
 

@@ -28,6 +28,8 @@ export async function crearMarcadorDeJornada(datos: {
   duracionSeg: number;
   horasExpiracion?: number;
   vozPaqueteId?: string | null;
+  colorLocal?: string;
+  colorVisitante?: string;
 }): Promise<{ marcador?: MarcadorEnlazado; error?: string }> {
   const perfil = await requireAdmin();
   const slug = nuevoSlug();
@@ -40,10 +42,17 @@ export async function crearMarcadorDeJornada(datos: {
       ? paquete
       : null;
 
+  // El color del chaleco pinta el nombre en la pantalla grande. Se valida
+  // aqui tambien: la fila la escribe el servidor, no se confia en el cliente.
+  const hex = /^#[0-9a-f]{6}$/i;
+  const color = (c: string | undefined) => (c && hex.test(c) ? c : '#ffffff');
+
   const fila: Record<string, unknown> = {
     slug,
     nombre_local: datos.nombreLocal.slice(0, 40) || 'LOCAL',
     nombre_visitante: datos.nombreVisitante.slice(0, 40) || 'VISITANTE',
+    color_local: color(datos.colorLocal),
+    color_visitante: color(datos.colorVisitante),
     duracion_periodo_seg: totalSeg,
     reloj_restante_ms: totalSeg * 1000,
     shot_duracion_ms: 24000,
