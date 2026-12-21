@@ -36,7 +36,7 @@ export async function crearMarcador(
       .filter((n) => Number.isFinite(n) && n > 0 && n <= 3600)
       .sort((a, b) => b - a);
     const avisos_repetir = Math.min(3, Math.max(1,
-      parseInt((formData.get('avisos_repetir') as string) || '2', 10) || 2));
+      parseInt((formData.get('avisos_repetir') as string) || '1', 10) || 1));
     const beep_desde_seg = Math.min(60, Math.max(0,
       parseInt((formData.get('beep_desde_seg') as string) || '15', 10) || 0));
     // Cuenta regresiva hablada de los últimos N segundos. Antes se insertaba

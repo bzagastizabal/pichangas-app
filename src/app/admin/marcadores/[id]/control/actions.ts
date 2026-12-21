@@ -322,7 +322,7 @@ export async function actualizarAvisos(formData: FormData): Promise<void> {
     .map((v) => parseInt(String(v), 10))
     .filter((n) => Number.isFinite(n) && n > 0 && n <= 3600)
     .sort((a, b) => b - a);
-  const repetir = clamp(parseInt((formData.get('avisos_repetir') as string) || '2', 10) || 2, 1, 3);
+  const repetir = clamp(parseInt((formData.get('avisos_repetir') as string) || '1', 10) || 1, 1, 3);
   const beep = clamp(parseInt((formData.get('beep_desde_seg') as string) || '15', 10) || 0, 0, 60);
   const cuenta = clamp(parseInt((formData.get('voz_cuenta_desde') as string) || '0', 10) || 0, 0, 20);
   const paqueteRaw = ((formData.get('voz_paquete_id') as string) || '').trim();

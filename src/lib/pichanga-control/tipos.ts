@@ -101,7 +101,7 @@ export const COLORES_EQUIPO: ColorEquipo[] = [
   { id: 'verde', nombre: 'Verde', hex: '#22c55e', punto: 'bg-green-500', texto: 'text-green-300', borde: 'ring-green-400' },
   // El chaleco fosforescente: al lado del verde normal tiene que distinguirse
   // de un vistazo, por eso tira a limon y no a verde claro.
-  { id: 'verde_neon', nombre: 'Verde neón', hex: '#a3e635', punto: 'bg-lime-400', texto: 'text-lime-300', borde: 'ring-lime-400', claro: true },
+  { id: 'verde_neon', nombre: 'Verde fosforescente', hex: '#a3e635', punto: 'bg-lime-400', texto: 'text-lime-300', borde: 'ring-lime-400', claro: true },
   { id: 'amarillo', nombre: 'Amarillo', hex: '#eab308', punto: 'bg-yellow-400', texto: 'text-yellow-300', borde: 'ring-yellow-400', claro: true },
   { id: 'celeste', nombre: 'Celeste', hex: '#38bdf8', punto: 'bg-sky-400', texto: 'text-sky-300', borde: 'ring-sky-400' },
   { id: 'morado', nombre: 'Morado', hex: '#a855f7', punto: 'bg-purple-500', texto: 'text-purple-300', borde: 'ring-purple-400' },

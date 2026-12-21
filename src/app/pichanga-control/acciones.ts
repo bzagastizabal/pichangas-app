@@ -62,7 +62,7 @@ export async function crearMarcadorDeJornada(datos: {
     // cuenta final), y hasta ahora solo existia en el modo cronometro.
     tiene_avisos: true,
     avisos_seg: hitosQueCaben(totalSeg),
-    avisos_repetir: 2,
+    avisos_repetir: 1, // una sola vez: repetido se pisa con el juego
     beep_desde_seg: 15,
     voz_cuenta_desde: 9, // los packs traen c9...c1
     voz_paquete_id,

@@ -15,7 +15,7 @@ export type ConfigAvisos = {
 };
 
 export const AVISOS_DEFAULT = [180, 120, 60, 30, 10];
-export const REPETIR_DEFAULT = 2;
+export const REPETIR_DEFAULT = 1;
 export const BEEP_DESDE_DEFAULT = 15;
 export const CUENTA_VOZ_DEFAULT = 0;
 

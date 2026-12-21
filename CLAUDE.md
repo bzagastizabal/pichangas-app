@@ -293,9 +293,11 @@ decide si la pichanga se realiza o se cancela.)
       no arma clases en runtime. Las clases de la paleta (`bg-pink-500`…) están escritas
       completas en `tipos.ts` para que el JIT las encuentre; verificado en el CSS compilado.
     - El negro se proyecta como gris `#71717a`: el negro de verdad desaparece sobre el fondo del
-      marcador. El **verde neón** (`#a3e635`, limón) va aparte del verde normal porque es otro
-      chaleco y de lejos se confunden; tira a limón justo para que no pase.
-    - Los chalecos claros (blanco, amarillo, verde neón) llevan texto negro encima. La marca
+      marcador. El **verde fosforescente** (`#a3e635`, limón; id `verde_neon`) va aparte del
+      verde normal porque es otro chaleco y de lejos se confunden; tira a limón justo para que no
+      pase. Se llama como en la cancha ("fosforescente", no "neón"): el nombre del chaleco es
+      fijo y no se edita desde la pantalla, así que tiene que ser el que usa la gente.
+    - Los chalecos claros (blanco, amarillo, verde fosforescente) llevan texto negro encima. La marca
       `claro` vive en la paleta y no en una lista suelta del botón "Ganó X", que es donde se
       olvidaba al agregar un color.
     - Las jornadas guardadas antes de esto reciben la paleta por orden de llegada en
@@ -342,6 +344,11 @@ decide si la pichanga se realiza o se cancela.)
     - `🔈 Probar el aviso` ahora suena SIEMPRE aquí y además le pregunta a la TV si la hay; antes
       solo existía con marcador enlazado. `hitosQueCaben(duracionSeg)` vive en cronometro-avisos
       y lo comparten el tablero y el insert del marcador.
+    - **SQL 44 — cada aviso se dice UNA vez.** `avisos_repetir` nacía en 2 (por el eco y el
+      griterío de la cancha) y en uso real estorba: el aviso de 30 s todavía suena cuando quedan
+      20, y con clip de pack la segunda pasada se monta sobre el juego. El default pasa a 1 en la
+      columna, en el insert de la pichanga, en el form de alta y en `REPETIR_DEFAULT`; el panel de
+      avisos del marcador sigue aceptando 1-3 para el que quiera dos.
   - **Corregir el acta** (`editarPartido` / `quitarPartido` + ✏️ en el historial): se puede
     reescribir el marcador de un partido ya jugado, cambiar el ganador de uno registrado sin
     marcador y quitar del acta el doble toque en "Ganó X". Dos reglas:

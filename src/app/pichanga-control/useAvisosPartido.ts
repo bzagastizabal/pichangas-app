@@ -22,8 +22,10 @@ import {
 import { hitosQueCaben, numeroEnPalabras, textoAviso } from '@/lib/cronometro-avisos';
 import { claveCuenta, claveHito } from '@/lib/voces';
 
-/** Cuántas veces se dice cada hito. Dos: en la cancha hay eco y griterío. */
-const REPETIR = 2;
+// Cuantas veces se dice cada hito. UNA: repetirlo pisaba el juego (el aviso de
+// 30 s todavia sonaba cuando quedaban 20) y en la cancha se oye como tartamudeo.
+// Quien quiera dos lo pone en el panel de avisos del marcador.
+const REPETIR = 1;
 /** Cuenta hablada de los últimos N segundos (los packs traen c9…c1). */
 const CUENTA_DESDE = 9;
 /** Beep por segundo desde aquí hasta 1. */

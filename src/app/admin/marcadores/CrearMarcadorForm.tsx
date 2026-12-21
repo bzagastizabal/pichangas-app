@@ -247,7 +247,7 @@ export function CrearMarcadorForm() {
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label className={label}>Repetir cada aviso</label>
-                <select name="avisos_repetir" defaultValue={2} className={input}>
+                <select name="avisos_repetir" defaultValue={1} className={input}>
                   {[1, 2, 3].map((n) => (
                     <option key={n} value={n}>
                       {n === 1 ? '1 vez' : `${n} veces`}
