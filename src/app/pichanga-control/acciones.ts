@@ -8,18 +8,13 @@
 
 import { createClient } from '@/lib/supabase/server';
 import { requireAdmin } from '@/lib/auth';
+import { hitosQueCaben } from '@/lib/cronometro-avisos';
 
 export type MarcadorEnlazado = { id: string; slug: string };
 
 function nuevoSlug(): string {
   return crypto.randomUUID().replace(/-/g, '').slice(0, 12);
 }
-
-// Hitos candidatos, los mismos que usan los cronometros del club. Se quedan
-// solo los que caben en el partido: un aviso de "5 minutos" en un partido de
-// 5 minutos nunca sonaria (el reloj arranca EN 300 y el aviso se dispara al
-// CRUZAR el segundo hacia abajo).
-const HITOS = [300, 180, 120, 60, 30, 10];
 
 export async function crearMarcadorDeJornada(datos: {
   titulo: string;
@@ -66,7 +61,7 @@ export async function crearMarcadorDeJornada(datos: {
     // escucha en la cancha ("faltan tres minutos", "treinta segundos", la
     // cuenta final), y hasta ahora solo existia en el modo cronometro.
     tiene_avisos: true,
-    avisos_seg: HITOS.filter((s) => s < totalSeg),
+    avisos_seg: hitosQueCaben(totalSeg),
     avisos_repetir: 2,
     beep_desde_seg: 15,
     voz_cuenta_desde: 9, // los packs traen c9...c1

@@ -2,7 +2,7 @@
 // resultado y el lanzamiento de moneda del empate (regla 6).
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { desbloquearAudio, tocarBeep, tocarBocina } from '@/lib/audio-marcador';
 import {
   fijarEnfrentamiento,
@@ -19,6 +19,8 @@ import {
 import { colorEquipo } from '@/lib/pichanga-control/tipos';
 import type { CodigoDecision, Jornada, Lado } from '@/lib/pichanga-control/tipos';
 import { Avisos, BotonTactil, Chip, Panel, type Tono } from './piezas';
+import { useAvisosPartido } from './useAvisosPartido';
+import { etiquetaSeg } from '@/lib/cronometro-avisos';
 import type { Enlace } from './useEnlaceMarcador';
 
 const ETIQUETA_CODIGO: Record<CodigoDecision, { texto: string; tono: Tono }> = {
@@ -49,12 +51,10 @@ export function Tablero({
   const [empate, setEmpate] = useState<{ ganadorId: string | null; girando: boolean } | null>(null);
   const [cambiando, setCambiando] = useState(false);
   const [editandoTiempo, setEditandoTiempo] = useState(false);
-  const ultimoBeep = useRef(-1);
 
   const cancha = j.cancha;
   const restante = cancha ? restanteMs(j, ahora) : 0;
   const corriendo = j.reloj.corriendo;
-  const segundos = Math.ceil(restante / 1000);
 
   // Bocina al llegar a cero: se programa con un timeout exacto en vez de
   // vigilar el reloj de pared, así no depende del intervalo de refresco.
@@ -68,15 +68,9 @@ export function Tablero({
     return () => window.clearTimeout(id);
   }, [corriendo, j.reloj.inicioMs, j.reloj.restanteMs, aplicar, sonido]);
 
-  // Últimos 5 segundos: un beep por segundo.
-  useEffect(() => {
-    if (!corriendo || !sonido) return;
-    if (segundos <= 5 && segundos > 0 && ultimoBeep.current !== segundos) {
-      ultimoBeep.current = segundos;
-      tocarBeep(0.3, 1500);
-    }
-    if (segundos > 5) ultimoBeep.current = -1;
-  }, [segundos, corriendo, sonido]);
+  // Hitos de voz (3 min, 1 min, 30 s…), cuenta final y beeps: el mismo aviso
+  // que la TV, pero en el aparato que tiene el organizador en la mano.
+  const hito = useAvisosPartido(j, sonido);
 
   if (!cancha) {
     return (
@@ -195,6 +189,15 @@ export function Tablero({
       <div className="grid items-center gap-3 sm:grid-cols-[1fr_auto_1fr]">
         {/* Reloj: primero en móvil, al centro en escritorio. */}
         <div className="order-first flex flex-col items-center sm:order-none sm:col-start-2 sm:row-start-1">
+          {/* Cartel del hito recién anunciado. Alto fijo: que el reloj no
+              salte cada vez que aparece y desaparece. */}
+          <div className="flex h-5 items-center">
+            {hito != null && (
+              <span className="animate-glow-soft rounded-full bg-amber-400/20 px-2.5 py-0.5 font-[family-name:var(--font-orbitron)] text-[11px] font-bold tracking-wider text-amber-200 ring-1 ring-amber-300/50">
+                ⏱ {etiquetaSeg(hito).toUpperCase()}
+              </span>
+            )}
+          </div>
           <p
             className={`font-[family-name:var(--font-orbitron)] font-black tabular-nums ${tamReloj} ${
               restante === 0

@@ -20,6 +20,7 @@ import { useMantenerPantalla } from '@/lib/wake-lock';
 import { BotonPantalla } from '@/components/BotonPantalla';
 import { BotonPotencia } from '@/components/BotonPotencia';
 import { BotonSubmit } from '@/components/BotonSubmit';
+import { usePackVoz } from '@/components/usePackVoz';
 import { fijarTotalCronometro } from '@/app/admin/marcadores/[id]/control/actions';
 import {
   accionReloj,
@@ -34,7 +35,6 @@ import {
   anunciarVoz,
   avisoDeRespaldo,
   audioDesbloqueado,
-  cargarPaqueteVoz,
   calentarVoz,
   desbloquearAudio,
   reanudarAudio,
@@ -49,8 +49,7 @@ import {
   tocarBeep,
   tocarBocina,
 } from '@/lib/audio-marcador';
-import { BUCKET_VOCES, claveCuenta, claveHito } from '@/lib/voces';
-import { urlPublica } from '@/lib/storage';
+import { claveCuenta, claveHito } from '@/lib/voces';
 import {
   aplicarEventoFast,
   canalFast,
@@ -912,31 +911,9 @@ export function VisorMarcador({
     };
   }, [inicial.id]);
 
-  // Pack de voz (SQL 37): baja y decodifica los clips cuando cambia el pack.
-  // Sin pack, limpia la caché para volver a la voz sintetizada.
-  useEffect(() => {
-    const id = m.voz_paquete_id ?? null;
-    if (!id) {
-      void cargarPaqueteVoz(null, {});
-      return;
-    }
-    let cancelado = false;
-    createClient()
-      .from('voces_clips')
-      .select('clave, path')
-      .eq('paquete_id', id)
-      .then(({ data }) => {
-        if (cancelado || !data) return;
-        const urls: Record<string, string> = {};
-        for (const c of data as Array<{ clave: string; path: string }>) {
-          urls[c.clave] = urlPublica(BUCKET_VOCES, c.path);
-        }
-        void cargarPaqueteVoz(id, urls);
-      });
-    return () => {
-      cancelado = true;
-    };
-  }, [m.voz_paquete_id]);
+  // Pack de voz (SQL 37): el hook baja y decodifica los clips cuando cambia el
+  // pack. Lo comparte con Pichanga Control, que anuncia en el celular.
+  usePackVoz(m.voz_paquete_id);
 
   // Clip "inicio": al pasar de pausa a marcha.
   useEffect(() => {

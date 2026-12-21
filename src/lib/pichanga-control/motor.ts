@@ -1093,6 +1093,73 @@ export function deshacer(j: Jornada): Jornada {
   return { ...previa, pila: j.pila.slice(0, -1) };
 }
 
+// ---- corregir el acta -----------------------------------------------------
+//
+// Editar un partido YA REGISTRADO corrige el acta, no la rotación: las
+// estadísticas, la matriz, la liguilla y el podio se derivan de `historial`,
+// así que arreglar un resultado los arregla a todos. La rotación en cambio ya
+// pasó en la cancha — los equipos entraron y salieron de verdad — y no se
+// recalcula: eso sería reescribir la tarde. Por eso `editarPartido` no toca
+// cola, cancha, rachas ni retorno. Para corregir el partido que ACABA de
+// registrarse mal está Deshacer, que sí devuelve la rotación.
+
+/** Ganador que dicen los puntos. Empate si son iguales. */
+export function resultadoDePuntos(local: number, visitante: number): Resultado {
+  if (local > visitante) return 'local';
+  if (visitante > local) return 'visitante';
+  return 'empate';
+}
+
+export type EdicionPartido = {
+  puntosLocal?: number;
+  puntosVisitante?: number;
+  conMarcador?: boolean;
+  resultado?: Resultado;
+};
+
+/**
+ * Corrige un partido del historial por su `numero`. Si queda con marcador y no
+ * se pidió un resultado explícito, el ganador lo dicen los puntos: un acta que
+ * diga "12-7, ganó el visitante" no se la cree nadie.
+ */
+export function editarPartido(j: Jornada, numero: number, cambios: EdicionPartido): Jornada {
+  const i = j.historial.findIndex((p) => p.numero === numero);
+  if (i < 0) return j;
+  const p = j.historial[i];
+  const conMarcador = cambios.conMarcador ?? p.conMarcador;
+  const puntosLocal = Math.max(0, Math.round(cambios.puntosLocal ?? p.puntosLocal));
+  const puntosVisitante = Math.max(0, Math.round(cambios.puntosVisitante ?? p.puntosVisitante));
+  const resultado =
+    cambios.resultado ??
+    (conMarcador ? resultadoDePuntos(puntosLocal, puntosVisitante) : p.resultado);
+  const corregido: Partido = {
+    ...p,
+    conMarcador,
+    puntosLocal: conMarcador ? puntosLocal : 0,
+    puntosVisitante: conMarcador ? puntosVisitante : 0,
+    resultado,
+    // La moneda solo tiene sentido en un empate; si deja de serlo, se va.
+    monedaId: resultado === 'empate' ? p.monedaId : null,
+    // El motivo deja de ser el que fue: esto se escribió a mano.
+    motivoFin: 'manual',
+  };
+  const historial = [...j.historial];
+  historial[i] = corregido;
+  return { ...j, historial };
+}
+
+/**
+ * Quita un partido del acta y renumera. Para el doble toque en "Ganó X", que
+ * registra el mismo partido dos veces y desordena las estadísticas.
+ */
+export function quitarPartido(j: Jornada, numero: number): Jornada {
+  if (!j.historial.some((p) => p.numero === numero)) return j;
+  const historial = j.historial
+    .filter((p) => p.numero !== numero)
+    .map((p, i) => ({ ...p, numero: i + 1 }));
+  return { ...j, historial };
+}
+
 // ---- lecturas derivadas ---------------------------------------------------
 
 export type Prevision = {

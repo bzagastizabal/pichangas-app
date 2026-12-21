@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import {
   deshacer,
+  editarPartido,
   estadisticas,
   formatearDuracion,
   liguilla,
@@ -11,8 +12,16 @@ import {
   colorDe,
   nombreDe,
   puedeDeshacer,
+  quitarPartido,
+  resultadoDePuntos,
 } from '@/lib/pichanga-control/motor';
-import { colorEquipo, type Jornada, type MotivoFin } from '@/lib/pichanga-control/tipos';
+import {
+  colorEquipo,
+  type Jornada,
+  type MotivoFin,
+  type Partido,
+  type Resultado,
+} from '@/lib/pichanga-control/tipos';
 import { BotonTactil, Chip, Panel, PuntoColor, Vacio, plural } from './piezas';
 
 export function PanelMatriz({ j }: { j: Jornada }) {
@@ -215,6 +224,9 @@ export function PanelHistorial({
   aplicar?: (f: (j: Jornada, nowMs: number) => Jornada) => void;
 }) {
   const puede = Boolean(aplicar) && puedeDeshacer(j);
+  // Qué partido se está corrigiendo (por número). Solo con `aplicar`: la vista
+  // pública del grupo es de lectura.
+  const [editando, setEditando] = useState<number | null>(null);
   return (
     <Panel
       titulo="Historial"
@@ -293,7 +305,31 @@ export function PanelHistorial({
                     <Chip tono="ambar">♻️ {p.repeticiones + 1}ª vez</Chip>
                   )}
                   {p.topeAplicado && <Chip tono="rojo">🛑 Tope</Chip>}
+                  {aplicar && (
+                    <button
+                      onClick={() => setEditando((n) => (n === p.numero ? null : p.numero))}
+                      title="Corregir el resultado de este partido"
+                      className="ml-auto rounded-lg px-1.5 py-0.5 text-[11px] text-zinc-400 underline"
+                    >
+                      {editando === p.numero ? 'cerrar' : '✏️ corregir'}
+                    </button>
+                  )}
                 </div>
+                {aplicar && editando === p.numero && (
+                  <EditorPartido
+                    key={p.numero}
+                    j={j}
+                    p={p}
+                    onGuardar={(cambios) => {
+                      aplicar((x) => editarPartido(x, p.numero, cambios));
+                      setEditando(null);
+                    }}
+                    onQuitar={() => {
+                      aplicar((x) => quitarPartido(x, p.numero));
+                      setEditando(null);
+                    }}
+                  />
+                )}
               </li>
             );
           })}
@@ -306,6 +342,147 @@ export function PanelHistorial({
         </p>
       )}
     </Panel>
+  );
+}
+
+/**
+ * Corrige un partido del acta. Dos cosas se arreglan aquí y en ningún otro
+ * lado: el partido que se registró SIN marcador cuando sí hubo puntos (el
+ * historial decía "sin marcador" y el resultado se perdía), y el doble toque
+ * en "Ganó X" que registra el mismo partido dos veces.
+ *
+ * El ganador lo dicen los puntos mientras haya marcador; sin marcador hay que
+ * elegirlo, porque no hay de dónde deducirlo.
+ */
+function EditorPartido({
+  j,
+  p,
+  onGuardar,
+  onQuitar,
+}: {
+  j: Jornada;
+  p: Partido;
+  onGuardar: (cambios: {
+    puntosLocal: number;
+    puntosVisitante: number;
+    conMarcador: boolean;
+    resultado: Resultado;
+  }) => void;
+  onQuitar: () => void;
+}) {
+  const [conMarcador, setConMarcador] = useState(p.conMarcador);
+  const [local, setLocal] = useState(String(p.puntosLocal));
+  const [visitante, setVisitante] = useState(String(p.puntosVisitante));
+  const [ganador, setGanador] = useState<Resultado>(p.resultado);
+  const [confirmar, setConfirmar] = useState(false);
+
+  const nl = Math.max(0, parseInt(local, 10) || 0);
+  const nv = Math.max(0, parseInt(visitante, 10) || 0);
+  const resultado = conMarcador ? resultadoDePuntos(nl, nv) : ganador;
+  const nombreLocal = nombreDe(j, p.localId);
+  const nombreVisitante = nombreDe(j, p.visitanteId);
+
+  return (
+    <div className="mt-2 space-y-2 rounded-xl bg-black/40 p-2 ring-1 ring-white/10">
+      <label className="flex items-center gap-2 text-[11px] text-zinc-300">
+        <input
+          type="checkbox"
+          checked={conMarcador}
+          onChange={(e) => setConMarcador(e.target.checked)}
+          className="h-4 w-4 accent-orange-500"
+        />
+        Se llevó el marcador (hubo puntos anotados)
+      </label>
+
+      {conMarcador && (
+        <div className="flex items-center justify-center gap-2">
+          <span className="max-w-[6rem] truncate text-[11px] text-zinc-400">{nombreLocal}</span>
+          <input
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={199}
+            value={local}
+            onChange={(e) => setLocal(e.target.value)}
+            aria-label={`Puntos de ${nombreLocal}`}
+            className="w-14 rounded-lg bg-white/5 px-2 py-1 text-center text-sm tabular-nums text-white ring-1 ring-white/15"
+          />
+          <span className="text-zinc-500">–</span>
+          <input
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={199}
+            value={visitante}
+            onChange={(e) => setVisitante(e.target.value)}
+            aria-label={`Puntos de ${nombreVisitante}`}
+            className="w-14 rounded-lg bg-white/5 px-2 py-1 text-center text-sm tabular-nums text-white ring-1 ring-white/15"
+          />
+          <span className="max-w-[6rem] truncate text-[11px] text-zinc-400">
+            {nombreVisitante}
+          </span>
+        </div>
+      )}
+
+      {conMarcador ? (
+        <p className="text-center text-[11px] text-zinc-400">
+          {resultado === 'empate' ? (
+            <>🪙 Queda como empate</>
+          ) : (
+            <>Gana {nombreDe(j, resultado === 'local' ? p.localId : p.visitanteId)}</>
+          )}
+        </p>
+      ) : (
+        <div className="flex flex-wrap items-center justify-center gap-1">
+          {(
+            [
+              ['local', nombreLocal],
+              ['empate', 'Empate'],
+              ['visitante', nombreVisitante],
+            ] as Array<[Resultado, string]>
+          ).map(([valor, texto]) => (
+            <BotonTactil
+              key={valor}
+              tono={ganador === valor ? 'solido-ambar' : 'zinc'}
+              className="max-w-[9rem] truncate px-2.5 py-1 text-[11px]"
+              onClick={() => setGanador(valor)}
+            >
+              {texto}
+            </BotonTactil>
+          ))}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <BotonTactil
+          tono="solido-ambar"
+          className="px-3 py-1.5 text-xs"
+          onClick={() =>
+            onGuardar({ puntosLocal: nl, puntosVisitante: nv, conMarcador, resultado })
+          }
+        >
+          Guardar
+        </BotonTactil>
+        {confirmar ? (
+          <BotonTactil tono="rojo" className="px-3 py-1.5 text-xs" onClick={onQuitar}>
+            Sí, quitar el partido {p.numero}
+          </BotonTactil>
+        ) : (
+          <button
+            onClick={() => setConfirmar(true)}
+            className="text-[11px] text-red-300/80 underline"
+          >
+            quitar del acta
+          </button>
+        )}
+      </div>
+
+      <p className="text-[11px] leading-snug text-zinc-500">
+        Corrige el acta: historial, estadísticas, matriz y podio. Los equipos que ya entraron y
+        salieron de la cancha no cambian — eso ya pasó. Para arreglar el partido que acabas de
+        registrar mal, usa ↩︎ Deshacer.
+      </p>
+    </div>
   );
 }
 

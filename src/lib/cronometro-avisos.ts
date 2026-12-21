@@ -105,3 +105,17 @@ export function resumenAvisos(c: ConfigAvisos): string {
   const cuenta = c.cuentaVozDesde > 0 ? ` · cuenta hablada ${c.cuentaVozDesde}→1` : '';
   return `${hitos} ${rep} · ${beep}${cuenta}`.replace(/\s+/g, ' ').trim();
 }
+
+// --- hitos de una pichanga ---
+// Los mismos avisos que pide Pichanga Control, en un solo sitio: los usan el
+// insert del marcador (server action) y el reloj del tablero (navegador).
+export const HITOS_PICHANGA = [300, 180, 120, 60, 30, 10];
+
+/**
+ * Hitos que CABEN en un partido de `duracionSeg`. El aviso se dispara al
+ * cruzar el segundo hacia abajo, así que un hito igual a la duración nunca
+ * sonaría: el reloj arranca justo ahí y no lo cruza nunca.
+ */
+export function hitosQueCaben(duracionSeg: number): number[] {
+  return HITOS_PICHANGA.filter((s) => s < duracionSeg);
+}

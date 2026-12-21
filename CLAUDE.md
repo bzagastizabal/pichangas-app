@@ -320,6 +320,36 @@ decide si la pichanga se realiza o se cancela.)
       distingue tres cosas que antes se veían igual desde el celular: suena, la TV tiene el audio
       bloqueado (falta tocar su pantalla) o nadie tiene abierto el marcador. Es el fallo de campo
       más probable: el navegador no deja sonar nada hasta el primer gesto, y a la TV nadie la toca.
+  - **Los avisos suenan también EN EL TABLERO** (`useAvisosPartido`). El arreglo anterior fue
+    incompleto: los hitos vivían SOLO en el visor (`/marcador/<slug>`), o sea en la TV, y el
+    reloj del tablero únicamente tenía bocina al cero y beep en los últimos 5 s. El organizador
+    sigue la pichanga desde el celular, así que ahí no se oía ningún aviso — el reporte literal
+    fue "no se escuchan los avisos, solo los últimos beeps". Ahora el tablero anuncia con la
+    misma cascada (clip del pack → voz del sistema → campanadas de respaldo), cuenta los últimos
+    9 segundos, pita desde 10 y pinta el hito en un cartel sobre el reloj. Detalles:
+    - El tick va por `requestAnimationFrame` DENTRO del hook, no por el `ahora` del contenedor:
+      un hito perdido es un aviso que no suena. Y busca el hito CRUZADO entre el segundo previo
+      y el actual, así un frame saltado (pestaña en segundo plano) no se lleva el aviso.
+      Reiniciar o ajustar el reloj hacia arriba no dispara nada.
+    - Suena en los dos lados a propósito: el celular está al lado del organizador y la TV al
+      fondo de la cancha. 🔇 apaga el del celular.
+    - `usePackVoz` (compartido con el visor) baja los clips al aparato del organizador: si eligió
+      COLOMBIANA, su celular anuncia con esa voz aunque no haya TV enlazada.
+    - `🔈 Probar el aviso` ahora suena SIEMPRE aquí y además le pregunta a la TV si la hay; antes
+      solo existía con marcador enlazado. `hitosQueCaben(duracionSeg)` vive en cronometro-avisos
+      y lo comparten el tablero y el insert del marcador.
+  - **Corregir el acta** (`editarPartido` / `quitarPartido` + ✏️ en el historial): se puede
+    reescribir el marcador de un partido ya jugado, cambiar el ganador de uno registrado sin
+    marcador y quitar del acta el doble toque en "Ganó X". Dos reglas:
+    - **Corrige el acta, no la rotación.** Estadísticas, matriz, liguilla y podio se derivan de
+      `historial`, así que arreglar un resultado los arregla todos; la cancha, la cola, las
+      rachas y el retorno NO se recalculan, porque los equipos ya entraron y salieron de verdad.
+      Para el partido que ACABA de registrarse mal está Deshacer, que sí devuelve la rotación.
+    - **El ganador lo dicen los puntos** mientras haya marcador (`resultadoDePuntos`): un acta que
+      diga "12-7, ganó el visitante" no se la cree nadie. Sin marcador hay que elegirlo a mano.
+      El motivo pasa a `manual` y la moneda se borra si deja de ser empate. Quitar un partido
+      renumera el resto. El panel es de solo lectura sin `aplicar`, así que la vista pública del
+      grupo no ofrece corregir nada.
   - **El simulador se mudó a `/pichanga-control/simulador`**: compartía pantalla con la jornada en
     curso (pestaña + panel antes de iniciar) y era cuestión de tiempo que un "abrir como demo" se
     llevara por delante la jornada de verdad. La ruta nueva usa `usePichanga(null)` —nunca sube

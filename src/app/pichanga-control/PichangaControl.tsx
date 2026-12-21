@@ -8,6 +8,9 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { BotonPantalla } from '@/components/BotonPantalla';
 import { usePaquetesVoz } from '@/components/usePaquetesVoz';
+import { usePackVoz } from '@/components/usePackVoz';
+import { desbloquearAudio } from '@/lib/audio-marcador';
+import { anunciarHito } from './useAvisosPartido';
 import { useMantenerPantalla } from '@/lib/wake-lock';
 import {
   cerrarJornada,
@@ -484,8 +487,23 @@ function BarraEnlaces({
   // que un cronómetro, y la voz es media gracia del asunto.
   const { paquetes } = usePaquetesVoz();
   const [vozElegida, setVozElegida] = useState('');
+  const [probadoAqui, setProbadoAqui] = useState(false);
+  // El pack se baja también a ESTE aparato: el reloj del tablero anuncia los
+  // hitos con la misma voz que la TV, y sin depender de que haya TV.
+  usePackVoz(enlace.vozPaqueteId ?? vozElegida);
   const enLaNube = sync.estado === 'guardado' || sync.estado === 'pendiente' || sync.estado === 'sincronizando';
   const enlazado = enlace.estado !== 'sin_enlace';
+
+  // Probar el aviso: suena SIEMPRE en este aparato (es el que tiene el
+  // organizador) y además le pregunta a la TV si lo oyó, que es el fallo de
+  // campo más probable: el navegador no deja sonar nada hasta el primer gesto.
+  async function probar() {
+    await desbloquearAudio();
+    anunciarHito(30, 1);
+    setProbadoAqui(true);
+    window.setTimeout(() => setProbadoAqui(false), 2500);
+    if (enlazado) enlace.probarAvisos();
+  }
 
   function copiar(url: string, cual: 'publico' | 'marcador') {
     void navigator.clipboard?.writeText(url).then(() => {
@@ -539,6 +557,19 @@ function BarraEnlaces({
         </label>
       )}
 
+      <BotonTactil
+        tono={enlace.pruebaTv === 'bloqueado' || enlace.pruebaTv === 'sin_respuesta' ? 'ambar' : 'zinc'}
+        className="px-3 py-2 text-xs"
+        titulo="Suena el aviso de 30 s aquí (y en la TV si está enlazada), para comprobar el volumen antes de empezar"
+        onClick={() => void probar()}
+      >
+        {enlazado
+          ? TEXTO_PRUEBA[enlace.pruebaTv ?? 'nada']
+          : probadoAqui
+            ? '✓ Sonó aquí'
+            : '🔈 Probar el aviso'}
+      </BotonTactil>
+
       {enlace.estado === 'sin_enlace' ? (
         <BotonTactil
           tono="zinc"
@@ -563,14 +594,6 @@ function BarraEnlaces({
             onClick={() => copiar(`${window.location.origin}/marcador/${enlace.slug}`, 'marcador')}
           >
             {copiado === 'marcador' ? '✓ Copiado' : 'Copiar enlace'}
-          </BotonTactil>
-          <BotonTactil
-            tono={enlace.pruebaTv === 'bloqueado' || enlace.pruebaTv === 'sin_respuesta' ? 'ambar' : 'zinc'}
-            className="px-3 py-2 text-xs"
-            titulo="Suena el aviso de 30 s en el equipo que proyecta, para comprobar el volumen antes de empezar"
-            onClick={enlace.probarAvisos}
-          >
-            {TEXTO_PRUEBA[enlace.pruebaTv ?? 'nada']}
           </BotonTactil>
           <button
             onClick={enlace.desenlazar}

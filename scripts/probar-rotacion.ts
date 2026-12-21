@@ -14,11 +14,14 @@ import {
   contarCruces,
   crearJornada,
   deshacer,
+  editarPartido,
   estadisticas,
   iniciarJornada,
   liguilla,
   partidosSeguidos,
+  quitarPartido,
   registrarResultado,
+  resultadoDePuntos,
   topePartidosSeguidos,
   vecesEntre,
 } from '../src/lib/pichanga-control/motor';
@@ -559,6 +562,128 @@ titulo('5. Jornada realista de 7 equipos (rotación inteligente, 21 cruces)');
   );
   const lig = liguilla(r.jornada);
   console.log(`   Nota de la modalidad: ${lig.nota.slice(0, 96)}…`);
+}
+
+
+// ---------------------------------------------------------------------------
+// 6. Corregir el acta (editarPartido / quitarPartido)
+// ---------------------------------------------------------------------------
+
+titulo('6. Corregir el acta de un partido ya registrado');
+{
+  const r = simular({
+    nombres: nombres(4),
+    modalidad: 'inteligente',
+    maxPartidos: 8,
+    probEmpate: 0.2,
+    semilla: 7,
+  });
+  const base = r.jornada;
+  const p2 = base.historial[1];
+  comprobar(base.historial.length >= 4, 'la jornada de prueba debería tener partidos que corregir');
+
+  // a) El caso del 12-12 perdido: partido anotado SIN marcador al que se le
+  //    escribe el resultado después.
+  const sinMarcador = editarPartido(base, p2.numero, {
+    conMarcador: false,
+    resultado: 'local',
+  });
+  const conPuntos = editarPartido(sinMarcador, p2.numero, {
+    conMarcador: true,
+    puntosLocal: 12,
+    puntosVisitante: 12,
+  });
+  const corregido = conPuntos.historial.find((x) => x.numero === p2.numero)!;
+  comprobar(corregido.conMarcador, 'el partido corregido debería quedar con marcador');
+  comprobar(
+    corregido.puntosLocal === 12 && corregido.puntosVisitante === 12,
+    `los puntos deberían quedar 12-12 y quedaron ${corregido.puntosLocal}-${corregido.puntosVisitante}`,
+  );
+  comprobar(
+    corregido.resultado === 'empate',
+    'con 12-12 el acta debería decir empate aunque antes dijera "ganó el local"',
+  );
+  comprobar(
+    corregido.monedaId === null,
+    'un empate escrito a mano no debería inventar un ganador de moneda',
+  );
+
+  // b) Las estadísticas siguen al acta: los puntos entran en favor/contra.
+  const antes = estadisticas(base, 0).find((e) => e.equipo.id === p2.localId)!;
+  const despues = estadisticas(conPuntos, 0).find((e) => e.equipo.id === p2.localId)!;
+  comprobar(
+    despues.puntosFavor - antes.puntosFavor === 12 - (p2.conMarcador ? p2.puntosLocal : 0),
+    'los puntos corregidos deberían reflejarse en las estadísticas',
+  );
+  comprobar(
+    despues.jugados === antes.jugados,
+    'corregir el acta no debería cambiar cuántos partidos jugó nadie',
+  );
+
+  // c) El ganador lo dicen los puntos.
+  comprobar(resultadoDePuntos(11, 7) === 'local', '11-7 debería dar ganador local');
+  comprobar(resultadoDePuntos(7, 11) === 'visitante', '7-11 debería dar ganador visitante');
+  comprobar(resultadoDePuntos(9, 9) === 'empate', '9-9 debería dar empate');
+  const volteado = editarPartido(base, p2.numero, {
+    conMarcador: true,
+    puntosLocal: 7,
+    puntosVisitante: 11,
+  });
+  comprobar(
+    volteado.historial.find((x) => x.numero === p2.numero)!.resultado === 'visitante',
+    'escribir 7-11 debería dejar ganador al visitante sin pedirlo aparte',
+  );
+
+  // d) La rotación NO se recalcula: la tarde ya pasó en la cancha.
+  comprobar(
+    conPuntos.cancha === base.cancha &&
+      conPuntos.cola.join() === base.cola.join() &&
+      JSON.stringify(conPuntos.victoriasEnCancha) === JSON.stringify(base.victoriasEnCancha),
+    'corregir el acta no debería tocar la cancha, la cola ni las rachas',
+  );
+
+  // e) Quitar el doble toque: se va del acta y la numeración queda corrida.
+  const quitado = quitarPartido(base, p2.numero);
+  comprobar(
+    quitado.historial.length === base.historial.length - 1,
+    'quitar un partido debería dejar uno menos en el historial',
+  );
+  comprobar(
+    quitado.historial.every((x, i) => x.numero === i + 1),
+    'tras quitar un partido la numeración debería quedar corrida sin huecos',
+  );
+  comprobar(
+    !quitado.historial.some((x) => x.finMs === p2.finMs && x.localId === p2.localId && x.puntosLocal === p2.puntosLocal && x.puntosVisitante === p2.puntosVisitante && x.resultado === p2.resultado),
+    'el partido quitado no debería seguir en el acta',
+  );
+  const cruces = contarCruces(quitado.historial);
+  comprobar(
+    vecesEntre(cruces, p2.localId, p2.visitanteId) ===
+      vecesEntre(contarCruces(base.historial), p2.localId, p2.visitanteId) - 1,
+    'quitar un partido debería descontar ese cruce de la matriz',
+  );
+
+  // f) Números imposibles y partidos que no existen.
+  const raro = editarPartido(base, p2.numero, {
+    conMarcador: true,
+    puntosLocal: -5,
+    puntosVisitante: 7.6,
+  });
+  const rp = raro.historial.find((x) => x.numero === p2.numero)!;
+  comprobar(
+    rp.puntosLocal === 0 && rp.puntosVisitante === 8,
+    `los puntos deberían acotarse y redondearse y quedaron ${rp.puntosLocal}-${rp.puntosVisitante}`,
+  );
+  // Sin marcador no hay puntos que mostrar: el historial decía "11-7 · sin
+  // marcador" y eso no lo entiende nadie.
+  const borrado = editarPartido(base, p2.numero, { conMarcador: false });
+  const bp = borrado.historial.find((x) => x.numero === p2.numero)!;
+  comprobar(
+    bp.puntosLocal === 0 && bp.puntosVisitante === 0,
+    'quitar el marcador debería dejar el partido sin puntos',
+  );
+  comprobar(editarPartido(base, 999, { puntosLocal: 5 }) === base, 'corregir un partido inexistente debería ser una no-operación');
+  comprobar(quitarPartido(base, 999) === base, 'quitar un partido inexistente debería ser una no-operación');
 }
 
 // ---------------------------------------------------------------------------
