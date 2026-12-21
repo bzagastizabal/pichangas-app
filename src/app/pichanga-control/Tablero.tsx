@@ -402,9 +402,10 @@ function BotonGanador({
   onClick: () => void;
 }) {
   const c = colorEquipo(color);
-  // Texto oscuro sobre los chalecos claros (blanco, amarillo): el blanco
-  // sobre blanco no se lee ni con sol de frente.
-  const claro = color === 'blanco' || color === 'amarillo';
+  // Texto oscuro sobre los chalecos claros (blanco, amarillo, verde neón): el
+  // blanco sobre blanco no se lee ni con sol de frente. La marca la lleva la
+  // paleta, así que agregar un color no se olvida de este botón.
+  const claro = c.claro === true;
   return (
     <button
       type="button"

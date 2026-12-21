@@ -283,7 +283,7 @@ decide si la pichanga se realiza o se cancela.)
     abre la más reciente** si no hay ninguna activa en el dispositivo. Es lo que permite seguir
     el domingo desde otro celular, pero sorprende si uno espera la pantalla de bienvenida: para
     empezar de cero hay que crear una jornada nueva desde la pestaña Jornadas.
-  - **Color de chaleco por equipo** (`Equipo.color` + `COLORES_EQUIPO`, 10 colores): en la cancha
+  - **Color de chaleco por equipo** (`Equipo.color` + `COLORES_EQUIPO`, 11 colores): en la cancha
     los equipos se nombran por el color ("ganan los rojos"), así que el color acompaña al nombre
     en todas las vistas y **viaja hasta la TV** (`marcadores.color_local`/`color_visitante`, que
     ya existían: sin migración). Paleta FIJA en vez de selector libre — son los chalecos que hay
@@ -293,7 +293,11 @@ decide si la pichanga se realiza o se cancela.)
       no arma clases en runtime. Las clases de la paleta (`bg-pink-500`…) están escritas
       completas en `tipos.ts` para que el JIT las encuentre; verificado en el CSS compilado.
     - El negro se proyecta como gris `#71717a`: el negro de verdad desaparece sobre el fondo del
-      marcador. Y el botón "Ganó X" lleva texto negro sobre blanco y amarillo.
+      marcador. El **verde neón** (`#a3e635`, limón) va aparte del verde normal porque es otro
+      chaleco y de lejos se confunden; tira a limón justo para que no pase.
+    - Los chalecos claros (blanco, amarillo, verde neón) llevan texto negro encima. La marca
+      `claro` vive en la paleta y no en una lista suelta del botón "Ganó X", que es donde se
+      olvidaba al agregar un color.
     - Las jornadas guardadas antes de esto reciben la paleta por orden de llegada en
       `normalizarJornada`, no todas el mismo color.
   - **Los puntos pasaron a ser COMPARTIDOS** (antes solo pichanga → marcador). Si el que anota

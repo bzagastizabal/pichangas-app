@@ -79,7 +79,7 @@ export type Equipo = {
 // es lo unico que entiende el marcador; las clases de Tailwind tienen que
 // estar escritas completas porque el JIT no arma nombres de clase al vuelo.
 export type ColorEquipoId =
-  | 'naranja' | 'azul' | 'rojo' | 'verde' | 'amarillo'
+  | 'naranja' | 'azul' | 'rojo' | 'verde' | 'verde_neon' | 'amarillo'
   | 'celeste' | 'morado' | 'rosado' | 'blanco' | 'negro';
 
 export type ColorEquipo = {
@@ -89,6 +89,9 @@ export type ColorEquipo = {
   punto: string; // circulito relleno
   texto: string; // nombre del equipo
   borde: string; // anillo del selector activo
+  // Chaleco claro: el texto encima va en negro. Vive aqui y no en una lista
+  // suelta del boton, que es donde se olvidaba al agregar un color.
+  claro?: boolean;
 };
 
 export const COLORES_EQUIPO: ColorEquipo[] = [
@@ -96,11 +99,14 @@ export const COLORES_EQUIPO: ColorEquipo[] = [
   { id: 'azul', nombre: 'Azul', hex: '#3b82f6', punto: 'bg-blue-500', texto: 'text-blue-300', borde: 'ring-blue-400' },
   { id: 'rojo', nombre: 'Rojo', hex: '#ef4444', punto: 'bg-red-500', texto: 'text-red-300', borde: 'ring-red-400' },
   { id: 'verde', nombre: 'Verde', hex: '#22c55e', punto: 'bg-green-500', texto: 'text-green-300', borde: 'ring-green-400' },
-  { id: 'amarillo', nombre: 'Amarillo', hex: '#eab308', punto: 'bg-yellow-400', texto: 'text-yellow-300', borde: 'ring-yellow-400' },
+  // El chaleco fosforescente: al lado del verde normal tiene que distinguirse
+  // de un vistazo, por eso tira a limon y no a verde claro.
+  { id: 'verde_neon', nombre: 'Verde neón', hex: '#a3e635', punto: 'bg-lime-400', texto: 'text-lime-300', borde: 'ring-lime-400', claro: true },
+  { id: 'amarillo', nombre: 'Amarillo', hex: '#eab308', punto: 'bg-yellow-400', texto: 'text-yellow-300', borde: 'ring-yellow-400', claro: true },
   { id: 'celeste', nombre: 'Celeste', hex: '#38bdf8', punto: 'bg-sky-400', texto: 'text-sky-300', borde: 'ring-sky-400' },
   { id: 'morado', nombre: 'Morado', hex: '#a855f7', punto: 'bg-purple-500', texto: 'text-purple-300', borde: 'ring-purple-400' },
   { id: 'rosado', nombre: 'Rosado', hex: '#ec4899', punto: 'bg-pink-500', texto: 'text-pink-300', borde: 'ring-pink-400' },
-  { id: 'blanco', nombre: 'Blanco', hex: '#f1f5f9', punto: 'bg-slate-100', texto: 'text-slate-100', borde: 'ring-slate-200' },
+  { id: 'blanco', nombre: 'Blanco', hex: '#f1f5f9', punto: 'bg-slate-100', texto: 'text-slate-100', borde: 'ring-slate-200', claro: true },
   // El negro de verdad desaparece sobre el fondo del marcador: se proyecta
   // como gris para que el nombre se lea desde la tribuna.
   { id: 'negro', nombre: 'Negro', hex: '#71717a', punto: 'bg-zinc-600', texto: 'text-zinc-300', borde: 'ring-zinc-400' },
