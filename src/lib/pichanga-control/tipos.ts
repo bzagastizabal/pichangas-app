@@ -43,7 +43,8 @@ export const MODALIDADES: {
     detalle:
       'La cancha se vacía en cada partido y el sistema arma el cruce que falta ' +
       'con los equipos que menos han jugado y más han esperado. Completa todos ' +
-      'los cruces únicos sin repetir ninguno.',
+      'los cruces únicos sin repetir ninguno. Es la única modalidad que admite ' +
+      'varios enfrentamientos por pareja (el triangular de 4 × 8 min).',
     garantizaLiguilla: true,
   },
   {
@@ -118,6 +119,26 @@ export function colorEquipo(id: string | null | undefined): ColorEquipo {
   return COLORES_EQUIPO.find((c) => c.id === id) ?? COLORES_EQUIPO[0];
 }
 
+// Como se decide el cruce completo cuando una pareja se enfrenta varias veces.
+// 'puntos': suma de todos los enfrentamientos (los 4 cuartos de un partido).
+// 'enfrentamientos': cuantos gano cada uno, y la suma de puntos desempata.
+export type CriterioCruce = 'puntos' | 'enfrentamientos';
+
+export const CRITERIOS_CRUCE: { id: CriterioCruce; nombre: string; detalle: string }[] = [
+  {
+    id: 'puntos',
+    nombre: 'Suma de puntos',
+    detalle: 'Gana el cruce quien acumule mas puntos sumando todos los enfrentamientos.',
+  },
+  {
+    id: 'enfrentamientos',
+    nombre: 'Enfrentamientos ganados',
+    detalle: 'Gana quien se lleve mas enfrentamientos; si empatan, decide la suma de puntos.',
+  },
+];
+
+export const MAX_VUELTAS = 8;
+
 export type Reglas = {
   duracionSeg: number; // 300 = 5 min corridos
   puntosObjetivo: number; // 11 puntos y se termina
@@ -128,6 +149,19 @@ export type Reglas = {
   // partido se cierra por tiempo o a mano; los cierres por 11 puntos y por
   // 6-0 necesitan marcador, asi que tambien quedan fuera.
   llevarMarcador: boolean;
+  // Cuantas veces se enfrenta cada pareja en "todos contra todos" (1 = una
+  // vuelta, como siempre). 4 arma el triangular del club: cuatro
+  // enfrentamientos de 8 min que sumados son un partido de cuatro cuartos.
+  // Las otras modalidades la ignoran (ahi manda la cola, no la liguilla).
+  vueltas: number;
+  criterioCruce: CriterioCruce;
+  // true = los enfrentamientos de una pareja van DE CORRIDO (cuartos de un
+  // mismo partido, el tercer equipo espera); false = intercalados con los
+  // otros cruces, que es como sale el triangular de toda la vida.
+  cruceSeguido: boolean;
+  // Apaga los cierres por puntos y por 6-0: se juega el tiempo completo. En un
+  // partido por cuartos el cierre a los 11 cortaria el cuarto por la mitad.
+  jugarAlTiempo: boolean;
 };
 
 export const REGLAS_POR_DEFECTO: Reglas = {
@@ -136,6 +170,24 @@ export const REGLAS_POR_DEFECTO: Reglas = {
   diferenciaKo: 6,
   pausaSeg: 60,
   llevarMarcador: true,
+  vueltas: 1,
+  criterioCruce: 'puntos',
+  cruceSeguido: false,
+  jugarAlTiempo: false,
+};
+
+// Atajo del formato que juega el club: triangular de 4 enfrentamientos de 8
+// min por pareja, al tiempo (sin cierre por puntos) y con el ganador por suma.
+export const REGLAS_TRIANGULAR: Reglas = {
+  duracionSeg: 480,
+  puntosObjetivo: 11,
+  diferenciaKo: 6,
+  pausaSeg: 60,
+  llevarMarcador: true,
+  vueltas: 4,
+  criterioCruce: 'puntos',
+  cruceSeguido: false,
+  jugarAlTiempo: true,
 };
 
 export type Resultado = 'local' | 'visitante' | 'empate';
@@ -154,6 +206,7 @@ export type CodigoDecision =
   | 'par_pendiente' // cancha vacía: se arma un cruce que falta
   | 'repeticion' // ya no quedan cruces nuevos: se repite el menos jugado
   | 'retorno' // retorno obligatorio tras dos victorias
+  | 'cuarto' // siguiente enfrentamiento del mismo cruce (partido por cuartos)
   | 'manual'; // lo fijó el organizador
 
 // Un enfrentamiento propuesto por el motor. `motivo`/`reglas`/`conflictos`
@@ -274,8 +327,35 @@ export type Liguilla = {
   crucesTotales: number; // n*(n-1)/2
   crucesJugados: number; // pares distintos ya enfrentados
   crucesPendientes: number;
-  repeticiones: number; // partidos que repitieron un cruce ya jugado
+  repeticiones: number; // enfrentamientos de mas sobre los que pide el formato
   porcentaje: number; // 0..100
   completa: boolean;
   nota: string; // honestidad sobre si la modalidad puede completarla
+  // Con varias vueltas el cruce no se cierra en un partido: estos campos
+  // cuentan enfrentamientos (cuartos), no parejas.
+  vueltas: number; // enfrentamientos que pide el formato por pareja
+  enfrentamientosTotales: number; // crucesTotales * vueltas
+  enfrentamientosJugados: number;
+  crucesCompletos: number; // parejas que ya jugaron sus `vueltas`
+};
+
+// Un cruce completo (la "serie"): todos los enfrentamientos entre dos equipos.
+// Con vueltas = 1 es el partido de siempre; con 4 son los cuartos de un
+// partido cuyo resultado sale de sumar (o de contar) los enfrentamientos.
+export type SerieCruce = {
+  aId: string;
+  bId: string;
+  numeros: number[]; // numeros de partido del acta, en orden
+  jugados: number;
+  objetivo: number; // cuantos pide el formato
+  puntosA: number;
+  puntosB: number;
+  ganadosA: number;
+  ganadosB: number;
+  empatados: number;
+  conMarcador: boolean; // algun enfrentamiento se jugo con marcador
+  completa: boolean;
+  ganadorId: string | null; // null = empatado o todavia sin decidir
+  criterio: CriterioCruce; // con cual se decidio (puede caer a enfrentamientos)
+  detalle: string; // por que gana quien gana, para el chip del tablero
 };

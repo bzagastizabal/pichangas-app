@@ -11,7 +11,9 @@
 import { nuevoSlug } from './motor';
 import {
   COLORES_EQUIPO,
+  MAX_VUELTAS,
   REGLAS_POR_DEFECTO,
+  type CriterioCruce,
   type Equipo,
   type Jornada,
   type Modalidad,
@@ -100,6 +102,15 @@ export function normalizarJornada(bruto: unknown): Jornada | null {
     pausaSeg: num(reglasBrutas.pausaSeg, REGLAS_POR_DEFECTO.pausaSeg),
     llevarMarcador:
       typeof reglasBrutas.llevarMarcador === 'boolean' ? reglasBrutas.llevarMarcador : true,
+    // Jornadas guardadas antes del formato por cuartos: una vuelta, que es
+    // exactamente lo que hacian.
+    vueltas: Math.max(1, Math.min(MAX_VUELTAS, Math.round(num(reglasBrutas.vueltas, 1)))),
+    criterioCruce:
+      reglasBrutas.criterioCruce === 'enfrentamientos'
+        ? ('enfrentamientos' as CriterioCruce)
+        : ('puntos' as CriterioCruce),
+    cruceSeguido: Boolean(reglasBrutas.cruceSeguido),
+    jugarAlTiempo: Boolean(reglasBrutas.jugarAlTiempo),
   };
   const ids = new Set(equipos.map((e) => e.id));
   const creadaMs = num(j.creadaMs, Date.now());

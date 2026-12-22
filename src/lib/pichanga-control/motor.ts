@@ -19,9 +19,11 @@ import {
   LIMITE_VICTORIAS,
   MINIMO_EQUIPOS,
   MAX_DESHACER,
+  MAX_VUELTAS,
   REGLAS_POR_DEFECTO,
   COLORES_EQUIPO,
   type CodigoDecision,
+  type CriterioCruce,
   type ColorEquipoId,
   type Enfrentamiento,
   type Equipo,
@@ -38,6 +40,7 @@ import {
   type Reloj,
   type Resultado,
   type Retorno,
+  type SerieCruce,
 } from './tipos';
 
 // ---- utilidades -----------------------------------------------------------
@@ -71,6 +74,22 @@ export function contarCruces(historial: Partido[]): Record<string, number> {
   return m;
 }
 
+/**
+ * Cuantos enfrentamientos pide el formato por pareja. Solo "todos contra
+ * todos" los multiplica: en las otras modalidades manda la cola y repetir un
+ * cruce no es un objetivo, es un efecto.
+ */
+export function vueltasDe(j: Jornada): number {
+  if (j.modalidad !== 'todos_contra_todos') return 1;
+  const v = Math.round(j.reglas.vueltas ?? 1);
+  return Math.max(1, Math.min(MAX_VUELTAS, Number.isFinite(v) ? v : 1));
+}
+
+/** True si la pareja todavia debe enfrentamientos para cerrar su cruce. */
+export function crucePendiente(j: Jornada, a: string, b: string): boolean {
+  return vecesEntre(contarCruces(j.historial), a, b) < vueltasDe(j);
+}
+
 export function vecesEntre(
   cruces: Record<string, number>,
   a: string,
@@ -97,6 +116,42 @@ export function topePartidosSeguidos(cantidadEquipos: number): number | null {
 }
 
 /** Partidos consecutivos que jugo el equipo, contando desde el ultimo. */
+/**
+ * Enfrentamientos consecutivos de la misma pareja, colapsados: los cuatro
+ * cuartos de A vs B son UN partido, no cuatro. Solo sirve para el tope de la
+ * regla 7; el acta sigue contando enfrentamientos uno por uno.
+ */
+function seriesSeguidas(historial: Partido[]): { a: string; b: string }[] {
+  const out: { a: string; b: string }[] = [];
+  for (const p of historial) {
+    const u = out[out.length - 1];
+    const mismo =
+      u &&
+      ((u.a === p.localId && u.b === p.visitanteId) ||
+        (u.a === p.visitanteId && u.b === p.localId));
+    if (!mismo) out.push({ a: p.localId, b: p.visitanteId });
+  }
+  return out;
+}
+
+/**
+ * Partidos seguidos para la regla 7, en la unidad que corresponde al formato.
+ * Con "de corrido" un partido es la serie entera: si contaramos cuartos, el
+ * tope de dos saltaria en el segundo cuarto y partiria el partido al medio.
+ */
+export function seguidosParaTope(j: Jornada, id: string): number {
+  if (vueltasDe(j) > 1 && j.reglas.cruceSeguido) {
+    const series = seriesSeguidas(j.historial);
+    let n = 0;
+    for (let i = series.length - 1; i >= 0; i--) {
+      if (series[i].a !== id && series[i].b !== id) break;
+      n++;
+    }
+    return n;
+  }
+  return partidosSeguidos(j.historial, id);
+}
+
 export function partidosSeguidos(historial: Partido[], id: string): number {
   let n = 0;
   for (let i = historial.length - 1; i >= 0; i--) {
@@ -489,10 +544,14 @@ export function reiniciarPuntos(j: Jornada): Jornada {
   return { ...j, puntosLocal: 0, puntosVisitante: 0 };
 }
 
-/** Regla 2: 11 puntos o 6-0 cierran el partido antes del tiempo. */
+/**
+ * Regla 2: 11 puntos o 6-0 cierran el partido antes del tiempo. `jugarAlTiempo`
+ * los apaga: en un partido por cuartos cortar el cuarto a los 11 puntos deja
+ * la serie coja (los otros cuartos se jugaron completos).
+ */
 export function finPorRegla(j: Jornada): { motivo: MotivoFin; ganador: Lado } | null {
   const { puntosObjetivo, diferenciaKo } = j.reglas;
-  if (!j.reglas.llevarMarcador) return null;
+  if (!j.reglas.llevarMarcador || j.reglas.jugarAlTiempo) return null;
   const pl = j.puntosLocal;
   const pv = j.puntosVisitante;
   if (diferenciaKo > 0 && pv === 0 && pl >= diferenciaKo) return { motivo: 'ko', ganador: 'local' };
@@ -533,6 +592,11 @@ function ordenarRetadores(
   return [...ids].sort((a, b) => (menorClave(clave(a), clave(b)) ? -1 : 1));
 }
 
+/**
+ * Mejor pareja posible entre `ids`. Con `soloPendientes` descarta las que ya
+ * cumplieron los enfrentamientos que pide el formato (`objetivo`): con una
+ * vuelta es "no repetir cruces"; con cuatro, "todavia le faltan cuartos".
+ */
 function mejorPar(
   j: Jornada,
   ids: string[],
@@ -540,6 +604,7 @@ function mejorPar(
   jugados: Record<string, number>,
   nowMs: number,
   soloPendientes: boolean,
+  objetivo = 1,
 ): [string, string] | null {
   let mejor: [string, string] | null = null;
   let mejorClave: number[] | null = null;
@@ -548,7 +613,7 @@ function mejorPar(
       const a = ids[i];
       const b = ids[k];
       const v = vecesEntre(cruces, a, b);
-      if (soloPendientes && v > 0) continue;
+      if (soloPendientes && v >= objetivo) continue;
       const ja = jugados[a] ?? 0;
       const jb = jugados[b] ?? 0;
       const clave = [
@@ -597,9 +662,14 @@ export function seleccionar(
     const v = vecesEntre(cruces, localId, visitanteId);
     // Reglas 3 y 6: el ganador que se queda SÍ juega seguido (es su premio);
     // cualquier otro que venga de jugar el partido anterior debería descansar.
-    const sinAire = [localId, visitanteId].filter(
-      (id) => id !== enCancha && jugoElUltimo(j.historial, id) === 1,
-    );
+    // Los cuartos de un mismo partido se juegan seguidos por definicion: ahi
+    // "acaba de jugar" no es un conflicto que haya que avisar.
+    const sinAire =
+      codigo === 'cuarto'
+        ? []
+        : [localId, visitanteId].filter(
+            (id) => id !== enCancha && jugoElUltimo(j.historial, id) === 1,
+          );
     const avisos = [...conflictos];
     if (sinAire.length > 0) {
       avisos.push(
@@ -629,12 +699,39 @@ export function seleccionar(
   let enCancha = permanece && vivos.has(permanece) ? permanece : null;
   const r: Retorno | null = j.retorno && vivos.has(j.retorno.equipoId) ? j.retorno : null;
 
-  // --- 0. regla 7: con 3 equipos, nadie juega mas de 2 partidos seguidos ---
+  // --- 0. partido por cuartos "de corrido": el cruce en curso manda ---
+  // Mientras a la pareja le falten cuartos no se rota; el tercer equipo espera
+  // a que terminen. Va ANTES del tope de la regla 7 porque los cuartos de un
+  // mismo partido no son partidos seguidos.
+  const objetivo = vueltasDe(j);
+  if (objetivo > 1 && j.reglas.cruceSeguido && !r) {
+    const ult = j.historial[j.historial.length - 1];
+    if (ult && vivos.has(ult.localId) && vivos.has(ult.visitanteId)) {
+      const hechos = vecesEntre(cruces, ult.localId, ult.visitanteId);
+      const puestos = [ult.localId, ult.visitanteId].every(
+        (id) => id === enCancha || esperando.includes(id),
+      );
+      if (hechos < objetivo && puestos) {
+        reglas.push(
+          `Partido por cuartos: ${nombre(ult.localId)} vs ${nombre(ult.visitanteId)} lleva ` +
+            `${hechos} de ${objetivo} enfrentamientos.`,
+        );
+        return arma(
+          ult.localId,
+          ult.visitanteId,
+          `Cuarto ${hechos + 1} de ${objetivo}`,
+          'cuarto',
+        );
+      }
+    }
+  }
+
+  // --- 1. regla 7: con 3 equipos, nadie juega mas de 2 partidos seguidos ---
   const tope = topePartidosSeguidos(j.equipos.length);
   if (tope != null) {
     const topados = j.equipos
       .map((e) => e.id)
-      .filter((id) => id !== r?.equipoId && partidosSeguidos(j.historial, id) >= tope);
+      .filter((id) => id !== r?.equipoId && seguidosParaTope(j, id) >= tope);
     if (topados.length > 0) {
       const quedan = esperando.filter((id) => !topados.includes(id));
       const permTopado = enCancha != null && topados.includes(enCancha);
@@ -666,7 +763,7 @@ export function seleccionar(
     }
   }
 
-  // --- 1. retorno obligatorio (regla 5) ---
+  // --- 2. retorno obligatorio (regla 5) ---
   if (r) {
     const disponiblesSinEl = esperando.length + (enCancha ? 1 : 0);
     const descansoCumplido = r.descansos >= DESCANSOS_OBLIGATORIOS;
@@ -709,7 +806,7 @@ export function seleccionar(
     }
   }
 
-  // --- 2. el ganador se queda (reglas 3 y 4.D) ---
+  // --- 3. el ganador se queda (reglas 3 y 4.D) ---
   if (enCancha) {
     if (esperando.length === 0) {
       conflictos.push(
@@ -756,7 +853,7 @@ export function seleccionar(
     return arma(enCancha, x, `Entra ${nombre(x)}, el siguiente de la cola`, 'cola');
   }
 
-  // --- 3. cancha vacía: hay que armar los dos lados ---
+  // --- 4. cancha vacía: hay que armar los dos lados ---
   if (esperando.length < 2) {
     conflictos.push('Hacen falta al menos dos equipos disponibles para armar un partido.');
     return null;
@@ -765,15 +862,29 @@ export function seleccionar(
     reglas.push('Pichanga tradicional: entran los dos primeros de la cola (orden de llegada).');
     return arma(esperando[0], esperando[1], 'Entran los dos primeros de la cola', 'cola');
   }
-  const pendiente = mejorPar(j, esperando, cruces, jugados, nowMs, true);
+  const pendiente = mejorPar(j, esperando, cruces, jugados, nowMs, true, objetivo);
   if (pendiente) {
-    reglas.push('Se prioriza un cruce que todavía no se jugó.');
-    reglas.push('Desempate: menos partidos jugados, más tiempo esperando, orden de llegada.');
+    const hechos = vecesEntre(cruces, pendiente[0], pendiente[1]);
+    if (hechos === 0) {
+      reglas.push('Se prioriza un cruce que todavía no se jugó.');
+      reglas.push('Desempate: menos partidos jugados, más tiempo esperando, orden de llegada.');
+      return arma(
+        pendiente[0],
+        pendiente[1],
+        `Cruce pendiente: ${nombre(pendiente[0])} nunca jugó contra ${nombre(pendiente[1])}`,
+        'par_pendiente',
+      );
+    }
+    reglas.push(
+      `El formato pide ${objetivo} enfrentamientos por pareja: a este cruce le faltan ` +
+        `${objetivo - hechos}.`,
+    );
+    reglas.push('Entre los cruces que deben enfrentamientos entra el que menos lleva jugados.');
     return arma(
       pendiente[0],
       pendiente[1],
-      `Cruce pendiente: ${nombre(pendiente[0])} nunca jugó contra ${nombre(pendiente[1])}`,
-      'par_pendiente',
+      `Enfrentamiento ${hechos + 1} de ${objetivo}: ${nombre(pendiente[0])} vs ${nombre(pendiente[1])}`,
+      'cuarto',
     );
   }
   const cualquiera = mejorPar(j, esperando, cruces, jugados, nowMs, false);
@@ -1219,6 +1330,7 @@ export function previsiones(j: Jornada, nowMs: number): Prevision[] {
 export function estadisticas(j: Jornada, nowMs: number): EstadisticaEquipo[] {
   const cruces = contarCruces(j.historial);
   const tope = topePartidosSeguidos(j.equipos.length);
+  const objetivo = vueltasDe(j);
   return j.equipos.map((equipo) => {
     const id = equipo.id;
     let ganados = 0;
@@ -1248,6 +1360,9 @@ export function estadisticas(j: Jornada, nowMs: number): EstadisticaEquipo[] {
     );
     const seguidos = partidosSeguidos(j.historial, id);
     const posicion = j.cola.indexOf(id);
+    // El tope se evalua en la unidad del formato: con cuartos de corrido, dos
+    // partidos seguidos son dos SERIES, no dos cuartos.
+    const topado = tope != null && seguidosParaTope(j, id) >= tope;
     return {
       equipo,
       jugados,
@@ -1257,7 +1372,7 @@ export function estadisticas(j: Jornada, nowMs: number): EstadisticaEquipo[] {
       rachaVictorias: j.rachaVictorias[id] ?? 0,
       victoriasEnCancha: j.victoriasEnCancha[id] ?? 0,
       partidosSeguidos: seguidos,
-      topeSeguidos: tope != null && seguidos >= tope,
+      topeSeguidos: topado,
       tiempoCanchaSeg: j.canchaAcumSeg[id] ?? 0,
       tiempoEsperaSeg: esperaSeg(j, id, nowMs),
       puntosFavor,
@@ -1267,7 +1382,7 @@ export function estadisticas(j: Jornada, nowMs: number): EstadisticaEquipo[] {
       descansando: j.retorno?.equipoId === id,
       posicionCola: posicion >= 0 ? posicion + 1 : null,
       rivalesPendientes: j.equipos
-        .filter((o) => o.id !== id && vecesEntre(cruces, id, o.id) === 0)
+        .filter((o) => o.id !== id && vecesEntre(cruces, id, o.id) < objetivo)
         .map((o) => o.id),
     };
   });
@@ -1284,19 +1399,35 @@ export function matrizCruces(j: Jornada): Matriz {
 export function liguilla(j: Jornada): Liguilla {
   const n = j.equipos.length;
   const crucesTotales = (n * (n - 1)) / 2;
+  const vueltas = vueltasDe(j);
   const cruces = contarCruces(j.historial);
   let jugados = 0;
+  let completos = 0;
+  let enfrentamientos = 0;
   let repeticiones = 0;
   const vivos = new Set(j.equipos.map((e) => e.id));
   for (const [clave, v] of Object.entries(cruces)) {
     const [a, b] = clave.split('|');
     if (!vivos.has(a) || !vivos.has(b)) continue;
     jugados++;
-    repeticiones += v - 1;
+    enfrentamientos += v;
+    if (v >= vueltas) completos++;
+    // Repeticion = lo que sobra del formato. Con una vuelta es "jugaron dos
+    // veces"; con cuatro, "jugaron un quinto cuarto".
+    repeticiones += Math.max(0, v - vueltas);
   }
+  const porFormato =
+    vueltas > 1
+      ? `El formato pide ${vueltas} enfrentamientos por pareja: ${crucesTotales} cruces × ${vueltas} = ` +
+        `${crucesTotales * vueltas} partidos de ${formatearDuracion(j.reglas.duracionSeg)}. ` +
+        (j.reglas.cruceSeguido
+          ? 'Van de corrido, como los cuartos de un partido.'
+          : 'Van intercalados: entre cuarto y cuarto se juegan los otros cruces.')
+      : '';
   const nota =
     j.modalidad === 'todos_contra_todos'
-      ? `Esta modalidad completa los ${crucesTotales} cruces en exactamente ${crucesTotales} partidos, sin repetir ninguno.`
+      ? (porFormato ||
+          `Esta modalidad completa los ${crucesTotales} cruces en exactamente ${crucesTotales} partidos, sin repetir ninguno.`)
       : j.modalidad === 'tradicional'
         ? 'La pichanga tradicional NO garantiza la liguilla completa: manda la cola y los cruces repetidos están permitidos. Cambia a "Rotación inteligente" o "Todos contra todos" si quieres que todos se enfrenten.'
         : 'Prioriza los cruces que faltan, pero no se puede garantizar la liguilla completa: la permanencia del ganador y el descanso obligatorio pueden dejar cruces sin jugar. Mídelo en el simulador.';
@@ -1306,21 +1437,159 @@ export function liguilla(j: Jornada): Liguilla {
     crucesPendientes: Math.max(0, crucesTotales - jugados),
     repeticiones,
     porcentaje: crucesTotales === 0 ? 0 : Math.round((jugados / crucesTotales) * 100),
-    completa: crucesTotales > 0 && jugados >= crucesTotales,
+    completa: crucesTotales > 0 && completos >= crucesTotales,
     nota,
+    vueltas,
+    enfrentamientosTotales: crucesTotales * vueltas,
+    enfrentamientosJugados: enfrentamientos,
+    crucesCompletos: completos,
   };
 }
 
-/** Pares que todavía no se enfrentaron, en orden de prioridad del motor. */
+/**
+ * Pares a los que todavía les faltan enfrentamientos. Con una vuelta son los
+ * que no se enfrentaron nunca; con varias, los que no completaron su cruce.
+ */
 export function crucesPendientes(j: Jornada): [string, string][] {
   const cruces = contarCruces(j.historial);
+  const objetivo = vueltasDe(j);
   const out: [string, string][] = [];
   for (let i = 0; i < j.equipos.length; i++) {
     for (let k = i + 1; k < j.equipos.length; k++) {
       const a = j.equipos[i];
       const b = j.equipos[k];
-      if (vecesEntre(cruces, a.id, b.id) === 0) out.push([a.id, b.id]);
+      if (vecesEntre(cruces, a.id, b.id) < objetivo) out.push([a.id, b.id]);
     }
+  }
+  return out;
+}
+
+// ---- cruces completos (las "series") -------------------------------------
+//
+// Con varias vueltas el resultado que importa no es el del enfrentamiento
+// suelto sino el del CRUCE: los cuatro de 8 min que el club juega como un
+// partido de cuatro cuartos. Se deriva del historial, igual que todo lo demas,
+// asi que corregir el acta corrige tambien las series.
+
+function decidirSerie(s: SerieCruce, criterio: CriterioCruce): void {
+  const may = (x: number, y: number) => `${Math.max(x, y)}-${Math.min(x, y)}`;
+  // Sin marcador no hay suma posible: se cae a enfrentamientos ganados, que es
+  // lo unico que quedo registrado.
+  if (criterio === 'puntos' && s.conMarcador) {
+    s.criterio = 'puntos';
+    if (s.puntosA === s.puntosB) {
+      s.ganadorId = null;
+      s.detalle = `Empate en la suma: ${s.puntosA}-${s.puntosB}`;
+      return;
+    }
+    s.ganadorId = s.puntosA > s.puntosB ? s.aId : s.bId;
+    s.detalle = `Suma de puntos ${may(s.puntosA, s.puntosB)}`;
+    return;
+  }
+  s.criterio = 'enfrentamientos';
+  if (s.ganadosA !== s.ganadosB) {
+    s.ganadorId = s.ganadosA > s.ganadosB ? s.aId : s.bId;
+    s.detalle = `Enfrentamientos ganados ${may(s.ganadosA, s.ganadosB)}`;
+    return;
+  }
+  if (s.conMarcador && s.puntosA !== s.puntosB) {
+    s.ganadorId = s.puntosA > s.puntosB ? s.aId : s.bId;
+    s.detalle =
+      `Empate a ${s.ganadosA} enfrentamientos: desempata la suma de puntos ` +
+      `(${may(s.puntosA, s.puntosB)})`;
+    return;
+  }
+  s.ganadorId = null;
+  s.detalle = s.jugados === 0 ? 'Todavía no se juega' : `Empate a ${s.ganadosA} enfrentamientos`;
+}
+
+function serieVacia(aId: string, bId: string, objetivo: number): SerieCruce {
+  return {
+    aId,
+    bId,
+    numeros: [],
+    jugados: 0,
+    objetivo,
+    puntosA: 0,
+    puntosB: 0,
+    ganadosA: 0,
+    ganadosB: 0,
+    empatados: 0,
+    conMarcador: false,
+    completa: false,
+    ganadorId: null,
+    criterio: 'enfrentamientos',
+    detalle: 'Todavía no se juega',
+  };
+}
+
+/** Todos los cruces con al menos un enfrentamiento, en orden de aparición. */
+export function seriesDeCruce(j: Jornada): SerieCruce[] {
+  const objetivo = vueltasDe(j);
+  const mapa = new Map<string, SerieCruce>();
+  for (const p of j.historial) {
+    const clave = clavePar(p.localId, p.visitanteId);
+    let s = mapa.get(clave);
+    if (!s) {
+      const [aId, bId] = clave.split('|');
+      s = serieVacia(aId, bId, objetivo);
+      mapa.set(clave, s);
+    }
+    const aEsLocal = p.localId === s.aId;
+    s.numeros.push(p.numero);
+    s.jugados++;
+    if (p.conMarcador) {
+      s.conMarcador = true;
+      s.puntosA += aEsLocal ? p.puntosLocal : p.puntosVisitante;
+      s.puntosB += aEsLocal ? p.puntosVisitante : p.puntosLocal;
+    }
+    if (p.resultado === 'empate') s.empatados++;
+    else {
+      const gano = p.resultado === 'local' ? p.localId : p.visitanteId;
+      if (gano === s.aId) s.ganadosA++;
+      else s.ganadosB++;
+    }
+  }
+  const out = [...mapa.values()];
+  for (const s of out) {
+    s.completa = s.jugados >= objetivo;
+    decidirSerie(s, j.reglas.criterioCruce);
+  }
+  return out.sort((x, y) => (x.numeros[0] ?? 0) - (y.numeros[0] ?? 0));
+}
+
+/** La serie del cruce que está en cancha (vacía si es el primer cuarto). */
+export function serieEnCancha(j: Jornada): SerieCruce | null {
+  if (!j.cancha) return null;
+  const { localId, visitanteId } = j.cancha;
+  const clave = clavePar(localId, visitanteId);
+  const hecha = seriesDeCruce(j).find((s) => clavePar(s.aId, s.bId) === clave);
+  if (hecha) return hecha;
+  const [aId, bId] = clave.split('|');
+  return serieVacia(aId, bId, vueltasDe(j));
+}
+
+/** Lo que lleva un equipo dentro de una serie, visto desde su lado. */
+export function ladoDeSerie(
+  s: SerieCruce,
+  id: string,
+): { favor: number; contra: number; ganados: number; perdidos: number } {
+  const esA = s.aId === id;
+  return {
+    favor: esA ? s.puntosA : s.puntosB,
+    contra: esA ? s.puntosB : s.puntosA,
+    ganados: esA ? s.ganadosA : s.ganadosB,
+    perdidos: esA ? s.ganadosB : s.ganadosA,
+  };
+}
+
+/** Series ganadas / empatadas / perdidas por equipo (solo cruces completos). */
+export function seriesGanadas(j: Jornada): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const e of j.equipos) out[e.id] = 0;
+  for (const s of seriesDeCruce(j)) {
+    if (!s.completa || !s.ganadorId) continue;
+    out[s.ganadorId] = (out[s.ganadorId] ?? 0) + 1;
   }
   return out;
 }

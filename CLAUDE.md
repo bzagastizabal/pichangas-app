@@ -349,6 +349,43 @@ decide si la pichanga se realiza o se cancela.)
       20, y con clip de pack la segunda pasada se monta sobre el juego. El default pasa a 1 en la
       columna, en el insert de la pichanga, en el form de alta y en `REPETIR_DEFAULT`; el panel de
       avisos del marcador sigue aceptando 1-3 para el que quiera dos.
+  - **Formato por cuartos: varios enfrentamientos por pareja** (solo en "todos contra todos").
+    El club juega triangulares donde cada pareja se cruza 4 veces de 8 min y esos 4
+    enfrentamientos son los CUARTOS de un partido: el puntaje se suma y gana quien más sumó.
+    Antes la modalidad jugaba exactamente un enfrentamiento por pareja y no había forma de
+    pedir más. Tres reglas nuevas, todas configurables (`REGLAS_TRIANGULAR` las deja en el
+    formato del club con un botón: 4 × 8 min, al tiempo, ganador por suma):
+    - `vueltas` (1-8, default 1): enfrentamientos por pareja. Lo usa SOLO todos contra todos —
+      en las otras manda la cola y repetir un cruce no es un objetivo sino un efecto, así que
+      `vueltasDe()` devuelve 1 ahí. "Pendiente" pasa a ser `vecesEntre < vueltas`, y eso es lo
+      único que hubo que tocar en la selección: `mejorPar` recibe el objetivo.
+    - `criterioCruce`: `puntos` (suma de todos los enfrentamientos) o `enfrentamientos`
+      (cuántos se llevó cada uno, desempata la suma). No es cosmético: con 8-9, 8-9, 8-9 y
+      30-10 gana uno por suma (54-37) y el otro por enfrentamientos (3-1). Sin marcador el
+      criterio por puntos CAE a enfrentamientos, porque no hay suma que contar.
+    - `cruceSeguido`: de corrido (los 4 cuartos de A-B y recién después otro cruce, el tercer
+      equipo espera) o intercalado (A-B, A-C, B-C y otra vuelta), que es el triangular de
+      siempre y el que respeta el tope de dos seguidos.
+    - `jugarAlTiempo` (independiente del formato, vale para las tres modalidades): apaga los
+      cierres por 11 puntos y por 6-0. En un partido por cuartos cortar a los 11 deja la suma
+      coja, porque los otros cuartos se jugaron completos.
+    - **La regla 7 se mide en la unidad del formato** (`seguidosParaTope`): con "de corrido" un
+      partido es la SERIE entera, así que contar cuartos haría saltar el tope de dos en el
+      segundo cuarto y partiría el partido al medio. Con intercalado sigue contando
+      enfrentamientos, que es justo lo que el club quiere ("juega dos seguidos como máximo").
+    - El resultado del cruce se DERIVA del historial (`seriesDeCruce`), igual que todo lo
+      demás: no se guarda nada aparte, así que corregir el acta corrige el cruce y cambiar el
+      criterio recalcula los 3 cruces. `serieEnCancha` alimenta el cartel de "Acumulado del
+      cruce · 2 de 4" que el tablero muestra MIENTRAS se juega — en la cancha lo que se
+      pregunta no es cómo va el cuarto sino cuánto falta para dar vuelta el partido.
+    - Dónde se ve: chip `🧩 Cuarto 2 de 4` + acumulado en el tablero, pestaña **🧩 Cruces**
+      (aparece solo con `vueltas > 1`, también en el enlace público), la matriz pinta `✓2` como
+      "va a medias" en vez de "repetido", la liguilla mide enfrentamientos
+      (`12/12`) y no parejas tocadas, y el podio del cierre ordena por **cruces ganados** con
+      G/P/E como lo que son: cuartos.
+    - Probado en `npm run probar:rotacion` (bloque 7): 3×4 cierra en 12 enfrentamientos exactos
+      con 4 por pareja y tope de seguidos 2; de corrido sale en 3 bloques de 4 sin reabrir
+      cruces; los dos criterios deciden distinto el 54-37; una vuelta se comporta como antes.
   - **Corregir el acta** (`editarPartido` / `quitarPartido` + ✏️ en el historial): se puede
     reescribir el marcador de un partido ya jugado, cambiar el ganador de uno registrado sin
     marcador y quitar del acta el doble toque en "Ganó X". Dos reglas:

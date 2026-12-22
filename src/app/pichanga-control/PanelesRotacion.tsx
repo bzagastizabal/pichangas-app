@@ -4,6 +4,7 @@
 'use client';
 
 import {
+  contarCruces,
   crucesPendientes,
   estadisticas,
   formatearDuracion,
@@ -11,6 +12,7 @@ import {
   colorDe,
   nombreDe,
   previsiones,
+  vecesEntre,
 } from '@/lib/pichanga-control/motor';
 import { colorEquipo, type Jornada } from '@/lib/pichanga-control/tipos';
 import { Chip, Panel, PuntoColor, Vacio } from './piezas';
@@ -129,13 +131,24 @@ export function PanelCola({ j, ahora }: { j: Jornada; ahora: number }) {
 export function PanelLiguilla({ j }: { j: Jornada }) {
   const lig = liguilla(j);
   const pendientes = crucesPendientes(j);
+  // Con varios enfrentamientos por pareja el avance se mide en
+  // enfrentamientos: "2 de 3 cruces tocados" no dice nada si cada cruce son
+  // cuatro partidos y recien van dos.
+  const porEnfrentamientos = lig.vueltas > 1;
+  const avance = porEnfrentamientos
+    ? lig.enfrentamientosTotales === 0
+      ? 0
+      : Math.round((Math.min(lig.enfrentamientosJugados, lig.enfrentamientosTotales) / lig.enfrentamientosTotales) * 100)
+    : lig.porcentaje;
   return (
     <Panel
       titulo="Liguilla"
       icono="🎯"
       extra={
         <Chip tono={lig.completa ? 'verde' : 'zinc'}>
-          {lig.crucesJugados}/{lig.crucesTotales} cruces
+          {porEnfrentamientos
+            ? `${lig.crucesCompletos}/${lig.crucesTotales} cruces cerrados`
+            : `${lig.crucesJugados}/${lig.crucesTotales} cruces`}
         </Chip>
       }
     >
@@ -144,14 +157,23 @@ export function PanelLiguilla({ j }: { j: Jornada }) {
           className={`h-full rounded-full transition-all ${
             lig.completa ? 'bg-emerald-500' : 'bg-orange-500'
           }`}
-          style={{ width: `${lig.porcentaje}%` }}
+          style={{ width: `${avance}%` }}
         />
       </div>
       <p className="mt-2 text-sm">
-        <b className="font-[family-name:var(--font-orbitron)]">{lig.porcentaje}%</b> de los cruces
-        posibles
+        <b className="font-[family-name:var(--font-orbitron)]">{avance}%</b>{' '}
+        {porEnfrentamientos ? (
+          <>
+            del formato · {lig.enfrentamientosJugados}/{lig.enfrentamientosTotales} enfrentamientos
+          </>
+        ) : (
+          <>de los cruces posibles</>
+        )}
         {lig.repeticiones > 0 && (
-          <span className="text-zinc-400"> · {lig.repeticiones} partidos repetidos</span>
+          <span className="text-zinc-400">
+            {' '}
+            · {lig.repeticiones} de más sobre lo que pide el formato
+          </span>
         )}
       </p>
       {pendientes.length > 0 && (
@@ -162,13 +184,19 @@ export function PanelLiguilla({ j }: { j: Jornada }) {
               : `Ver los ${pendientes.length} cruces que faltan`}
           </summary>
           <ul className="mt-2 grid gap-1 text-[11px] text-zinc-400 sm:grid-cols-2">
-            {pendientes.map(([a, b]) => (
-              <li key={`${a}-${b}`}>
-                <PuntoColor color={colorDe(j, a)} tam="chico" /> {nombreDe(j, a)}{' '}
-                <span className="text-zinc-600">vs</span>{' '}
-                <PuntoColor color={colorDe(j, b)} tam="chico" /> {nombreDe(j, b)}
-              </li>
-            ))}
+            {pendientes.map(([a, b]) => {
+              const hechos = vecesEntre(contarCruces(j.historial), a, b);
+              return (
+                <li key={`${a}-${b}`}>
+                  <PuntoColor color={colorDe(j, a)} tam="chico" /> {nombreDe(j, a)}{' '}
+                  <span className="text-zinc-600">vs</span>{' '}
+                  <PuntoColor color={colorDe(j, b)} tam="chico" /> {nombreDe(j, b)}
+                  {porEnfrentamientos && (
+                    <span className="text-zinc-600"> · faltan {lig.vueltas - hechos}</span>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </details>
       )}

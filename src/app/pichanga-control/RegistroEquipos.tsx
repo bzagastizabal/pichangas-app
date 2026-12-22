@@ -10,6 +10,7 @@ import {
   cambiarModalidad,
   colorLibre,
   fijarReglas,
+  formatearDuracion,
   iniciarJornada,
   moverEquipo,
   puedeQuitarEquipo,
@@ -19,9 +20,13 @@ import {
 } from '@/lib/pichanga-control/motor';
 import {
   colorEquipo,
+  CRITERIOS_CRUCE,
+  MAX_VUELTAS,
   MINIMO_EQUIPOS,
   MODALIDADES,
+  REGLAS_TRIANGULAR,
   type ColorEquipoId,
+  type CriterioCruce,
   type Jornada,
   type Modalidad,
 } from '@/lib/pichanga-control/tipos';
@@ -361,8 +366,137 @@ export function RegistroEquipos({
             </span>
           </span>
         </label>
+        <label className="mt-2 flex items-start gap-3 rounded-xl border border-white/10 bg-black/20 p-3">
+          <input
+            type="checkbox"
+            checked={j.reglas.jugarAlTiempo}
+            onChange={(e) =>
+              aplicar((x, now) =>
+                fijarReglas(x, { ...x.reglas, jugarAlTiempo: e.target.checked }, now),
+              )
+            }
+            className="mt-0.5 h-5 w-5 accent-orange-600"
+          />
+          <span className="text-sm">
+            Jugar al tiempo
+            <span className="mt-0.5 block text-[11px] text-zinc-400">
+              Se juega el reloj completo: se apagan los cierres por {j.reglas.puntosObjetivo} puntos
+              y por {j.reglas.diferenciaKo}-0. Es lo que corresponde cuando el partido se divide en
+              cuartos, porque cortar un cuarto antes deja la suma coja.
+            </span>
+          </span>
+        </label>
       </Panel>
+
+      {j.modalidad === 'todos_contra_todos' && <ReglasDeCruce j={j} aplicar={aplicar} />}
     </div>
+  );
+}
+
+/**
+ * Formato del cruce en "todos contra todos": cuantas veces se enfrenta cada
+ * pareja, como se decide el ganador del cruce completo y si los
+ * enfrentamientos van de corrido (cuartos de un partido) o intercalados.
+ * Vive aparte del panel de reglas porque solo aplica a esta modalidad.
+ */
+function ReglasDeCruce({
+  j,
+  aplicar,
+}: {
+  j: Jornada;
+  aplicar: (f: (j: Jornada, nowMs: number) => Jornada) => void;
+}) {
+  const r = j.reglas;
+  const cruces = (j.equipos.length * (j.equipos.length - 1)) / 2;
+  const total = cruces * r.vueltas;
+  const minutos = Math.round((total * (r.duracionSeg + r.pausaSeg)) / 60);
+  return (
+    <Panel titulo="Formato del cruce" icono="🧩">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Campo
+          etiqueta="Enfrentamientos por pareja"
+          valor={r.vueltas}
+          paso={1}
+          min={1}
+          max={MAX_VUELTAS}
+          onCambio={(v) => aplicar((x, now) => fijarReglas(x, { ...x.reglas, vueltas: v }, now))}
+        />
+        <div>
+          <span className="mb-1 block text-[11px] uppercase tracking-wide text-zinc-400">
+            Quién gana el cruce
+          </span>
+          <div className="grid gap-1.5">
+            {CRITERIOS_CRUCE.map((c) => {
+              const activo = r.criterioCruce === c.id;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() =>
+                    aplicar((x, now) =>
+                      fijarReglas(x, { ...x.reglas, criterioCruce: c.id as CriterioCruce }, now),
+                    )
+                  }
+                  className={`rounded-lg border px-3 py-2 text-left text-xs transition ${
+                    activo
+                      ? 'border-orange-500/70 bg-orange-600/15'
+                      : 'border-white/10 bg-black/20 hover:border-white/25'
+                  }`}
+                >
+                  <span className="font-semibold">{c.nombre}</span>
+                  <span className="mt-0.5 block text-[11px] leading-relaxed text-zinc-400">
+                    {c.detalle}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      <label className="mt-3 flex items-start gap-3 rounded-xl border border-white/10 bg-black/20 p-3">
+        <input
+          type="checkbox"
+          checked={r.cruceSeguido}
+          onChange={(e) =>
+            aplicar((x, now) => fijarReglas(x, { ...x.reglas, cruceSeguido: e.target.checked }, now))
+          }
+          className="mt-0.5 h-5 w-5 accent-orange-600"
+        />
+        <span className="text-sm">
+          De corrido (partido por cuartos)
+          <span className="mt-0.5 block text-[11px] text-zinc-400">
+            Los {r.vueltas} enfrentamientos de una pareja se juegan uno tras otro y el tercer equipo
+            espera a que terminen. Apagado van intercalados, que es el triangular de siempre: nadie
+            juega más de dos seguidos.
+          </span>
+        </span>
+      </label>
+
+      {r.vueltas > 1 && (
+        <p className="mt-3 rounded-xl border border-sky-400/20 bg-sky-500/5 px-3 py-2 text-[11px] leading-relaxed text-sky-200/90">
+          {j.equipos.length >= 2 ? (
+            <>
+              {cruces} cruces × {r.vueltas} = <strong>{total} enfrentamientos</strong> de{' '}
+              {formatearDuracion(r.duracionSeg)}
+              {total > 0 && <> · unos {minutos} min con los cambios</>}. El acta guarda cada
+              enfrentamiento por separado y el cruce se resuelve con{' '}
+              {r.criterioCruce === 'puntos' ? 'la suma de puntos' : 'los enfrentamientos ganados'}.
+            </>
+          ) : (
+            <>Anota los equipos para ver cuántos enfrentamientos salen.</>
+          )}
+        </p>
+      )}
+
+      <button
+        type="button"
+        onClick={() => aplicar((x, now) => fijarReglas(x, { ...REGLAS_TRIANGULAR }, now))}
+        className="mt-3 w-full rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
+      >
+        ⚡ Triangular 4×8: cuatro enfrentamientos de 8 min por pareja, al tiempo, ganador por suma
+      </button>
+    </Panel>
   );
 }
 

@@ -17,10 +17,17 @@ import {
   reabrirJornada,
   reiniciarJornada,
   renombrarJornada,
+  vueltasDe,
 } from '@/lib/pichanga-control/motor';
 import { jornadaDemo } from '@/lib/pichanga-control/simulador';
 import { MODALIDADES, type Jornada } from '@/lib/pichanga-control/tipos';
-import { PanelEstadisticas, PanelHistorial, PanelMatriz, ResumenJornada } from './PanelesDatos';
+import {
+  PanelCruces,
+  PanelEstadisticas,
+  PanelHistorial,
+  PanelMatriz,
+  ResumenJornada,
+} from './PanelesDatos';
 import { PanelCola, PanelLiguilla, PanelSiguiente } from './PanelesRotacion';
 import { RegistroEquipos } from './RegistroEquipos';
 import { Tablero } from './Tablero';
@@ -28,9 +35,12 @@ import { BotonTactil, Chip, Panel, plural, type Tono } from './piezas';
 import { useEnlaceMarcador, type Enlace } from './useEnlaceMarcador';
 import { useAhora, usePichanga, type Sync } from './usePichanga';
 
-type Pestana = 'matriz' | 'historial' | 'equipos' | 'jornadas';
+type Pestana = 'cruces' | 'matriz' | 'historial' | 'equipos' | 'jornadas';
 
 const PESTANAS: { id: Pestana; texto: string; icono: string }[] = [
+  // "Cruces" solo aparece con varios enfrentamientos por pareja: con uno, el
+  // cruce ES el partido y la pestaña repetiria el historial.
+  { id: 'cruces', texto: 'Cruces', icono: '🧩' },
   { id: 'matriz', texto: 'Matriz', icono: '🔢' },
   { id: 'historial', texto: 'Historial', icono: '📜' },
   { id: 'equipos', texto: 'Equipos y reglas', icono: '👥' },
@@ -196,7 +206,7 @@ export function PichangaControl({
                 <PanelEstadisticas j={jornada} ahora={ahora} />
 
                 <nav className="flex gap-1.5 overflow-x-auto pb-1">
-                  {PESTANAS.map((p) => (
+                  {PESTANAS.filter((p) => p.id !== 'cruces' || vueltasDe(jornada) > 1).map((p) => (
                     <button
                       key={p.id}
                       onClick={() => setPestana(p.id)}
@@ -212,6 +222,7 @@ export function PichangaControl({
                   ))}
                 </nav>
 
+                {pestana === 'cruces' && <PanelCruces j={jornada} />}
                 {pestana === 'matriz' && <PanelMatriz j={jornada} />}
                 {pestana === 'historial' && <PanelHistorial j={jornada} aplicar={aplicar} />}
                 {pestana === 'equipos' && <RegistroEquipos j={jornada} aplicar={aplicar} />}

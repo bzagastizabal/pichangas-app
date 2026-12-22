@@ -6,10 +6,17 @@ import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
-import { colorDe, formatearReloj, nombreDe, restanteMs } from '@/lib/pichanga-control/motor';
+import {
+  colorDe,
+  formatearReloj,
+  nombreDe,
+  restanteMs,
+  vueltasDe,
+} from '@/lib/pichanga-control/motor';
 import { aJornada, type FilaJornada } from '@/lib/pichanga-control/remoto';
 import { colorEquipo, MODALIDADES, type Jornada } from '@/lib/pichanga-control/tipos';
 import {
+  PanelCruces,
   PanelEstadisticas,
   PanelHistorial,
   PanelMatriz,
@@ -84,6 +91,8 @@ export function VistaPublica({ inicial }: { inicial: Jornada }) {
         </div>
 
         {j.cerrada && <ResumenJornada j={j} ahora={ahora} />}
+
+        {vueltasDe(j) > 1 && <PanelCruces j={j} />}
 
         <PanelEstadisticas j={j} ahora={ahora} />
 

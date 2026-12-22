@@ -7,6 +7,7 @@ import {
   editarPartido,
   estadisticas,
   formatearDuracion,
+  ladoDeSerie,
   liguilla,
   matrizCruces,
   colorDe,
@@ -14,6 +15,9 @@ import {
   puedeDeshacer,
   quitarPartido,
   resultadoDePuntos,
+  seriesDeCruce,
+  seriesGanadas,
+  vueltasDe,
 } from '@/lib/pichanga-control/motor';
 import {
   colorEquipo,
@@ -21,12 +25,16 @@ import {
   type MotivoFin,
   type Partido,
   type Resultado,
+  type SerieCruce,
 } from '@/lib/pichanga-control/tipos';
 import { BotonTactil, Chip, Panel, PuntoColor, Vacio, plural } from './piezas';
 
 export function PanelMatriz({ j }: { j: Jornada }) {
   const { equipos, veces } = matrizCruces(j);
   const enCancha = j.cancha ? [j.cancha.localId, j.cancha.visitanteId] : [];
+  // Con el formato por cuartos un "✓2" no es una repetición sino la mitad del
+  // cruce: el objetivo del formato es el que decide el color de la celda.
+  const objetivo = vueltasDe(j);
   if (equipos.length === 0) return null;
   return (
     <Panel titulo="Matriz de enfrentamientos" icono="🔢">
@@ -67,7 +75,9 @@ export function PanelMatriz({ j }: { j: Jornada }) {
                           ? ''
                           : v === 0
                             ? `Pendiente: ${a.nombre} vs ${b.nombre}`
-                            : `${a.nombre} vs ${b.nombre}: ${v} ${v === 1 ? 'vez' : 'veces'}`
+                            : objetivo > 1
+                              ? `${a.nombre} vs ${b.nombre}: ${v} de ${objetivo} enfrentamientos`
+                              : `${a.nombre} vs ${b.nombre}: ${v} ${v === 1 ? 'vez' : 'veces'}`
                       }
                       className={`h-7 w-7 rounded-md text-[11px] ${
                         v < 0
@@ -76,12 +86,14 @@ export function PanelMatriz({ j }: { j: Jornada }) {
                             ? 'bg-orange-600/60 text-white ring-1 ring-orange-300'
                             : v === 0
                               ? 'bg-white/5 text-zinc-500'
-                              : v === 1
-                                ? 'bg-emerald-600/30 text-emerald-200'
-                                : 'bg-amber-500/30 text-amber-100'
+                              : v < objetivo
+                                ? 'bg-sky-600/30 text-sky-200'
+                                : v === objetivo
+                                  ? 'bg-emerald-600/30 text-emerald-200'
+                                  : 'bg-amber-500/30 text-amber-100'
                       }`}
                     >
-                      {v < 0 ? '—' : v === 0 ? '○' : v === 1 ? '✓' : `✓${v}`}
+                      {v < 0 ? '—' : v === 0 ? '○' : v === 1 && objetivo === 1 ? '✓' : `✓${v}`}
                     </td>
                   );
                 })}
@@ -92,11 +104,104 @@ export function PanelMatriz({ j }: { j: Jornada }) {
       </div>
       <div className="mt-3 flex flex-wrap gap-2 text-[11px] text-zinc-400">
         <span>○ pendiente</span>
-        <span className="text-emerald-300">✓ jugado</span>
-        <span className="text-amber-200">✓n repetido</span>
+        {objetivo > 1 && <span className="text-sky-300">✓n va a medias</span>}
+        <span className="text-emerald-300">
+          {objetivo > 1 ? `✓${objetivo} cruce completo` : '✓ jugado'}
+        </span>
+        <span className="text-amber-200">✓n de más</span>
         <span className="text-orange-300">■ en cancha ahora</span>
       </div>
     </Panel>
+  );
+}
+
+/**
+ * Cruces completos ("series"): el resultado que importa cuando una pareja se
+ * enfrenta varias veces. Cada enfrentamiento sigue en el acta por separado;
+ * esto los suma y dice quién se llevó el partido, con el criterio elegido.
+ * No se muestra con una sola vuelta: ahí el cruce ES el partido y repetirlo en
+ * pantalla solo agrega ruido.
+ */
+export function PanelCruces({ j }: { j: Jornada }) {
+  const objetivo = vueltasDe(j);
+  if (objetivo <= 1) return null;
+  const series = seriesDeCruce(j);
+  const porPuntos = j.reglas.criterioCruce === 'puntos';
+  const completos = series.filter((s) => s.completa).length;
+  const totales = (j.equipos.length * (j.equipos.length - 1)) / 2;
+  return (
+    <Panel
+      titulo="Cruces completos"
+      icono="🧩"
+      extra={
+        <Chip tono={completos >= totales ? 'verde' : 'zinc'}>
+          {completos}/{totales} cerrados
+        </Chip>
+      }
+    >
+      {series.length === 0 ? (
+        <Vacio>Cada pareja juega {objetivo} enfrentamientos. Todavía no empieza ninguno.</Vacio>
+      ) : (
+        <ul className="space-y-2">
+          {series.map((s) => (
+            <FilaSerie key={`${s.aId}-${s.bId}`} j={j} s={s} />
+          ))}
+        </ul>
+      )}
+      <p className="mt-3 rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-[11px] leading-relaxed text-zinc-400">
+        {porPuntos
+          ? 'El cruce lo gana quien sume más puntos entre todos sus enfrentamientos: son los cuartos de un mismo partido. '
+          : 'El cruce lo gana quien se lleve más enfrentamientos; si quedan iguales, decide la suma de puntos. '}
+        Cambiar el criterio en las reglas recalcula todos los cruces: nada de esto se guarda aparte,
+        sale del acta.
+      </p>
+    </Panel>
+  );
+}
+
+function FilaSerie({ j, s }: { j: Jornada; s: SerieCruce }) {
+  const a = ladoDeSerie(s, s.aId);
+  const b = ladoDeSerie(s, s.bId);
+  const ca = colorEquipo(colorDe(j, s.aId));
+  const cb = colorEquipo(colorDe(j, s.bId));
+  const ganaA = s.ganadorId === s.aId;
+  const ganaB = s.ganadorId === s.bId;
+  const marcador = s.conMarcador ? `${a.favor}–${b.favor}` : '—';
+  return (
+    <li className="rounded-xl border border-white/10 bg-black/20 px-3 py-2">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className={`font-semibold ${ganaA ? 'text-emerald-300' : ''}`} style={{ color: ganaA ? undefined : ca.hex }}>
+          <PuntoColor color={colorDe(j, s.aId)} tam="chico" /> {nombreDe(j, s.aId)}
+        </span>
+        <span className="font-[family-name:var(--font-orbitron)] text-base font-bold tabular-nums">
+          {marcador}
+        </span>
+        <span className={`font-semibold ${ganaB ? 'text-emerald-300' : ''}`} style={{ color: ganaB ? undefined : cb.hex }}>
+          <PuntoColor color={colorDe(j, s.bId)} tam="chico" /> {nombreDe(j, s.bId)}
+        </span>
+        <Chip tono={s.completa ? 'verde' : 'cielo'}>
+          {s.jugados}/{s.objetivo}
+        </Chip>
+        {!s.completa && <Chip tono="zinc">en curso</Chip>}
+      </div>
+      <p className="mt-1 text-[11px] text-zinc-400">
+        Enfrentamientos {a.ganados}-{b.ganados}
+        {s.empatados > 0 && ` · ${plural(s.empatados, 'empate', 'empates')}`} · {s.detalle}
+        {s.completa && (
+          <>
+            {' · '}
+            {s.ganadorId ? (
+              <b className="text-emerald-300">Gana {nombreDe(j, s.ganadorId)}</b>
+            ) : (
+              <b className="text-amber-200">Cruce empatado</b>
+            )}
+          </>
+        )}
+      </p>
+      <p className="mt-0.5 text-[11px] text-zinc-500">
+        Partidos del acta: {s.numeros.map((x) => `#${x}`).join(' · ')}
+      </p>
+    </li>
   );
 }
 
@@ -500,10 +605,20 @@ export function ResumenJornada({ j, ahora }: { j: Jornada; ahora: number }) {
   const jugados = filas.map((f) => f.jugados);
   const brecha = jugados.length ? Math.max(...jugados) - Math.min(...jugados) : 0;
   const conMarcador = j.historial.some((p) => p.conMarcador);
+  // Con varios enfrentamientos por pareja, lo que se gana son CRUCES: el
+  // enfrentamiento suelto es un cuarto, y ordenar por cuartos ganados pondría
+  // arriba a quien gana tres cuartos y pierde el partido por la suma.
+  const porCruces = l.vueltas > 1;
+  const cruces = porCruces ? seriesGanadas(j) : {};
 
   const tabla = [...filas].sort((a, b) => {
     // El que todavía no jugó va al final: no "empata" con el que jugó y perdió.
     if ((a.jugados === 0) !== (b.jugados === 0)) return a.jugados === 0 ? 1 : -1;
+    if (porCruces) {
+      const ca = cruces[a.equipo.id] ?? 0;
+      const cb = cruces[b.equipo.id] ?? 0;
+      if (cb !== ca) return cb - ca;
+    }
     if (b.ganados !== a.ganados) return b.ganados - a.ganados;
     const pa = a.jugados ? a.ganados / a.jugados : 0;
     const pb = b.jugados ? b.ganados / b.jugados : 0;
@@ -526,9 +641,13 @@ export function ResumenJornada({ j, ahora }: { j: Jornada; ahora: number }) {
         <Dato etiqueta="Partidos" valor={String(j.historial.length)} />
         <Dato etiqueta="Equipos" valor={String(j.equipos.length)} />
         <Dato
-          etiqueta="Cruces distintos"
-          valor={`${l.crucesJugados}/${l.crucesTotales}`}
-          nota={`${l.porcentaje}% de la liguilla`}
+          etiqueta={porCruces ? 'Cruces cerrados' : 'Cruces distintos'}
+          valor={porCruces ? `${l.crucesCompletos}/${l.crucesTotales}` : `${l.crucesJugados}/${l.crucesTotales}`}
+          nota={
+            porCruces
+              ? `${l.enfrentamientosJugados}/${l.enfrentamientosTotales} enfrentamientos`
+              : `${l.porcentaje}% de la liguilla`
+          }
         />
         <Dato
           etiqueta="Duración"
@@ -543,7 +662,14 @@ export function ResumenJornada({ j, ahora }: { j: Jornada; ahora: number }) {
             <tr className="text-left text-[11px] uppercase tracking-wide text-zinc-500">
               <th className="py-1 pr-2">#</th>
               <th className="py-1 pr-2">Equipo</th>
-              <th className="py-1 pr-2 text-center">PJ</th>
+              {porCruces && (
+                <th className="py-1 pr-2 text-center" title="Cruces completos ganados">
+                  Cruces
+                </th>
+              )}
+              <th className="py-1 pr-2 text-center" title={porCruces ? 'Enfrentamientos jugados' : 'Partidos jugados'}>
+                PJ
+              </th>
               <th className="py-1 pr-2 text-center">G</th>
               <th className="py-1 pr-2 text-center">P</th>
               <th className="py-1 pr-2 text-center">E</th>
@@ -559,6 +685,11 @@ export function ResumenJornada({ j, ahora }: { j: Jornada; ahora: number }) {
                 <td className="py-1.5 pr-2 font-semibold">
                   <PuntoColor color={f.equipo.color} tam="chico" /> {f.equipo.nombre}
                 </td>
+                {porCruces && (
+                  <td className="py-1.5 pr-2 text-center font-[family-name:var(--font-orbitron)] font-bold tabular-nums text-amber-200">
+                    {cruces[f.equipo.id] ?? 0}
+                  </td>
+                )}
                 <td className="py-1.5 pr-2 text-center tabular-nums text-zinc-300">{f.jugados}</td>
                 <td className="py-1.5 pr-2 text-center tabular-nums font-semibold text-emerald-300">
                   {f.ganados}
@@ -584,6 +715,16 @@ export function ResumenJornada({ j, ahora }: { j: Jornada; ahora: number }) {
         </table>
       </div>
 
+      {porCruces && (
+        <p className="mt-3 text-[11px] leading-relaxed text-sky-200/90">
+          El podio va por CRUCES ganados: cada pareja juega {l.vueltas} enfrentamientos y el cruce lo
+          decide{' '}
+          {j.reglas.criterioCruce === 'puntos'
+            ? 'la suma de puntos'
+            : 'quién ganó más enfrentamientos'}
+          . Las columnas G/P/E cuentan enfrentamientos sueltos, que son los cuartos.
+        </p>
+      )}
       {brecha > 1 && (
         <p className="mt-3 text-[11px] leading-relaxed text-amber-200/90">
           Entre el que más jugó y el que menos hay {brecha} partidos de diferencia, así que esto no

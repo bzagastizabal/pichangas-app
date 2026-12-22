@@ -205,7 +205,11 @@ export function compararModalidades(op: {
   reglas?: Partial<Reglas>;
 }): ComparacionModalidad[] {
   const n = op.nombres.length;
-  const tope = op.maxPartidos ?? Math.max(6, n * (n - 1));
+  // Con varios enfrentamientos por pareja hacen falta mas partidos para que la
+  // liguilla pueda cerrarse: si no, "todos contra todos" saldria incompleta por
+  // falta de margen y no por la rotacion.
+  const vueltas = Math.max(1, Math.round(op.reglas?.vueltas ?? 1));
+  const tope = op.maxPartidos ?? Math.max(6, n * (n - 1) * vueltas);
   const modalidades: Modalidad[] = ['tradicional', 'todos_contra_todos', 'inteligente'];
   return modalidades.map((modalidad) => {
     const corridas: ResumenSimulacion[] = [];

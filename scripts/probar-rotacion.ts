@@ -13,17 +13,24 @@ import {
   agregarEquipo,
   contarCruces,
   crearJornada,
+  crucePendiente,
   deshacer,
   editarPartido,
   estadisticas,
+  fijarPuntos,
+  finPorRegla,
   iniciarJornada,
   liguilla,
   partidosSeguidos,
   quitarPartido,
   registrarResultado,
   resultadoDePuntos,
+  seriesDeCruce,
+  seriesGanadas,
+  sumarPuntos,
   topePartidosSeguidos,
   vecesEntre,
+  vueltasDe,
 } from '../src/lib/pichanga-control/motor';
 import {
   compararModalidades,
@@ -33,8 +40,10 @@ import {
 import {
   LIMITE_VICTORIAS,
   MODALIDADES,
+  REGLAS_TRIANGULAR,
   type Jornada,
   type Modalidad,
+  type Reglas,
   type Resultado,
 } from '../src/lib/pichanga-control/tipos';
 
@@ -684,6 +693,186 @@ titulo('6. Corregir el acta de un partido ya registrado');
   );
   comprobar(editarPartido(base, 999, { puntosLocal: 5 }) === base, 'corregir un partido inexistente debería ser una no-operación');
   comprobar(quitarPartido(base, 999) === base, 'quitar un partido inexistente debería ser una no-operación');
+}
+
+// ---------------------------------------------------------------------------
+// 7. Formato por cuartos: varias vueltas en "todos contra todos"
+// ---------------------------------------------------------------------------
+//
+// El triangular del club: 3 equipos, 4 enfrentamientos de 8 min por pareja y
+// el partido se decide sumando. Lo que hay que sostener es que el formato se
+// CIERRA exacto (ni un enfrentamiento de mas ni de menos), que intercalado
+// respeta el tope de dos seguidos y que de corrido no lo parte al medio.
+
+titulo('7. Formato por cuartos (varios enfrentamientos por pareja)');
+{
+  function jornadaFormato(n: number, reglas: Partial<Reglas>, modalidad: Modalidad = 'todos_contra_todos'): Jornada {
+    let j = crearJornada({ modalidad, creadaMs: 0, reglas });
+    for (const nombre of nombres(n)) j = agregarEquipo(j, nombre, 0);
+    return iniciarJornada(j, 0);
+  }
+  /** Juega el partido en cancha con ese marcador. */
+  function jugar(j: Jornada, pl: number, pv: number, t: number): Jornada {
+    const con = fijarPuntos(j, pl, pv);
+    const resultado: Resultado = pl > pv ? 'local' : pv > pl ? 'visitante' : 'empate';
+    return registrarResultado(
+      con,
+      { resultado, motivoFin: 'tiempo', monedaId: con.cancha?.localId },
+      t,
+    );
+  }
+
+  // a) Intercalado: 3 equipos × 4 vueltas = 12 enfrentamientos exactos.
+  {
+    let j = jornadaFormato(3, { vueltas: 4, llevarMarcador: true, jugarAlTiempo: true });
+    comprobar(vueltasDe(j) === 4, 'el formato debería pedir 4 enfrentamientos por pareja');
+    let t = 0;
+    const seguidosMax: Record<string, number> = {};
+    for (let i = 0; i < 12 && j.cancha; i++) {
+      t += 480_000;
+      j = jugar(j, 10 + (i % 3), 8 + (i % 5), t);
+      for (const e of j.equipos) {
+        seguidosMax[e.id] = Math.max(seguidosMax[e.id] ?? 0, partidosSeguidos(j.historial, e.id));
+      }
+    }
+    comprobar(j.historial.length === 12, `deberían salir 12 enfrentamientos y salieron ${j.historial.length}`);
+    const cr = contarCruces(j.historial);
+    const ids = j.equipos.map((e) => e.id);
+    let exactos = true;
+    for (let i = 0; i < ids.length; i++) {
+      for (let k = i + 1; k < ids.length; k++) {
+        if (vecesEntre(cr, ids[i], ids[k]) !== 4) exactos = false;
+      }
+    }
+    comprobar(exactos, 'cada pareja debería jugar exactamente 4 veces');
+    const lig = liguilla(j);
+    comprobar(lig.completa, 'el formato debería quedar completo a los 12 enfrentamientos');
+    comprobar(lig.repeticiones === 0, `no debería sobrar ningún enfrentamiento y sobraron ${lig.repeticiones}`);
+    comprobar(
+      lig.enfrentamientosJugados === 12 && lig.enfrentamientosTotales === 12,
+      'la liguilla debería contar 12 de 12 enfrentamientos',
+    );
+    const peor = Math.max(...Object.values(seguidosMax));
+    comprobar(peor <= 2, `intercalado, nadie debería jugar más de 2 seguidos y alguien jugó ${peor}`);
+    console.log(
+      `   ✓ intercalado 3×4: ${j.historial.length} enfrentamientos, cada pareja 4, tope de seguidos ${peor}`,
+    );
+  }
+
+  // b) De corrido: los cuartos de una pareja salen en bloque y el tope de la
+  //    regla 7 no los parte (un partido por cuartos es UN partido).
+  {
+    let j = jornadaFormato(3, {
+      vueltas: 4,
+      llevarMarcador: true,
+      jugarAlTiempo: true,
+      cruceSeguido: true,
+    });
+    let t = 0;
+    for (let i = 0; i < 12 && j.cancha; i++) {
+      t += 480_000;
+      j = jugar(j, 9 + (i % 4), 7 + (i % 3), t);
+    }
+    comprobar(j.historial.length === 12, 'de corrido también deberían salir 12 enfrentamientos');
+    const clave = (p: { localId: string; visitanteId: string }) =>
+      [p.localId, p.visitanteId].sort().join('|');
+    const bloques: string[] = [];
+    for (const p of j.historial) {
+      if (bloques[bloques.length - 1] !== clave(p)) bloques.push(clave(p));
+    }
+    comprobar(
+      bloques.length === 3,
+      `de corrido deberían salir 3 bloques de 4 cuartos y salieron ${bloques.length}`,
+    );
+    comprobar(new Set(bloques).size === 3, 'ningún cruce debería volver a abrirse después de cerrarse');
+    const series = seriesDeCruce(j);
+    comprobar(series.length === 3 && series.every((x) => x.jugados === 4), 'las 3 series deberían tener 4 enfrentamientos');
+    comprobar(series.every((x) => x.completa), 'las 3 series deberían quedar completas');
+    console.log(`   ✓ de corrido 3×4: ${bloques.length} bloques de 4 cuartos, sin reabrir cruces`);
+  }
+
+  // c) El cruce se decide SUMANDO: tres cuartos ajustados y una paliza.
+  {
+    let j = jornadaFormato(3, { vueltas: 4, llevarMarcador: true, jugarAlTiempo: true, cruceSeguido: true });
+    const a = j.cancha!.localId;
+    const b = j.cancha!.visitanteId;
+    let t = 0;
+    // El local pierde tres cuartos por 1 y gana el cuarto por 20.
+    for (const [pl, pv] of [[8, 9], [8, 9], [8, 9], [30, 10]]) {
+      t += 480_000;
+      j = jugar(j, pl, pv, t);
+    }
+    const s = seriesDeCruce(j).find((x) => [x.aId, x.bId].includes(a))!;
+    const puntosA = s.aId === a ? s.puntosA : s.puntosB;
+    const puntosB = s.aId === a ? s.puntosB : s.puntosA;
+    comprobar(puntosA === 54 && puntosB === 37, `la suma debería ser 54-37 y fue ${puntosA}-${puntosB}`);
+    comprobar(s.ganadorId === a, 'por suma de puntos debería ganar el que metió 54');
+    comprobar(s.criterio === 'puntos', 'el criterio aplicado debería ser la suma de puntos');
+    comprobar(s.completa, 'la serie debería estar completa');
+
+    // Con el otro criterio gana el que se llevó 3 de los 4 enfrentamientos.
+    const porEnfrentamientos: Jornada = {
+      ...j,
+      reglas: { ...j.reglas, criterioCruce: 'enfrentamientos' },
+    };
+    const s2 = seriesDeCruce(porEnfrentamientos).find((x) => [x.aId, x.bId].includes(a))!;
+    comprobar(s2.ganadorId === b, 'por enfrentamientos ganados debería ganar el que se llevó 3 de 4');
+    comprobar(s2.criterio === 'enfrentamientos', 'el criterio aplicado debería ser enfrentamientos');
+    comprobar(
+      (seriesGanadas(j)[a] ?? 0) === 1 && (seriesGanadas(porEnfrentamientos)[b] ?? 0) === 1,
+      'el conteo de cruces ganados debería seguir al criterio elegido',
+    );
+    console.log('   ✓ 54-37 perdiendo 3 cuartos: gana por suma, pierde por enfrentamientos');
+  }
+
+  // d) Cruce empatado: ni suma ni enfrentamientos lo deciden.
+  {
+    let j = jornadaFormato(3, { vueltas: 2, llevarMarcador: true, jugarAlTiempo: true, cruceSeguido: true });
+    let t = 0;
+    for (const [pl, pv] of [[10, 8], [8, 10]]) {
+      t += 480_000;
+      j = jugar(j, pl, pv, t);
+    }
+    const s = seriesDeCruce(j)[0];
+    comprobar(s.puntosA === 18 && s.puntosB === 18, 'la suma debería quedar 18-18');
+    comprobar(s.ganadorId === null, 'un cruce con la suma igualada no debería tener ganador');
+    comprobar(s.completa, 'la serie de 2 enfrentamientos debería estar completa');
+  }
+
+  // e) "Jugar al tiempo" apaga los cierres por puntos y por 6-0.
+  {
+    const j = jornadaFormato(3, { vueltas: 4, llevarMarcador: true, jugarAlTiempo: true });
+    comprobar(finPorRegla(sumarPuntos(j, 'local', 11)) === null, '11 puntos no debería cerrar el cuarto al tiempo');
+    comprobar(finPorRegla(sumarPuntos(j, 'local', 6)) === null, 'el 6-0 no debería cerrar el cuarto al tiempo');
+    const normal = jornadaFormato(3, { vueltas: 1, llevarMarcador: true });
+    comprobar(finPorRegla(sumarPuntos(normal, 'local', 11)) !== null, 'sin "al tiempo" los 11 puntos deberían cerrar el partido');
+  }
+
+  // f) Regresión: con una vuelta nada cambia, y las otras modalidades ignoran
+  //    las vueltas (ahí manda la cola, no la liguilla).
+  {
+    const una = jornadaFormato(4, { vueltas: 1, llevarMarcador: false });
+    comprobar(vueltasDe(una) === 1, 'una vuelta debería seguir siendo una vuelta');
+    comprobar(liguilla(una).enfrentamientosTotales === 6, 'con 4 equipos y una vuelta deberían ser 6 enfrentamientos');
+    for (const m of ['tradicional', 'inteligente'] as Modalidad[]) {
+      const otra = jornadaFormato(4, { vueltas: 4 }, m);
+      comprobar(vueltasDe(otra) === 1, `${m} debería ignorar las vueltas del formato`);
+    }
+    comprobar(
+      crucePendiente(una, una.equipos[0].id, una.equipos[1].id),
+      'un cruce sin jugar debería figurar como pendiente',
+    );
+  }
+
+  // g) El atajo del triangular deja el formato que juega el club.
+  {
+    const r = REGLAS_TRIANGULAR;
+    comprobar(r.vueltas === 4, 'el triangular debería pedir 4 enfrentamientos');
+    comprobar(r.duracionSeg === 480, 'el triangular debería durar 8 min por enfrentamiento');
+    comprobar(r.jugarAlTiempo, 'el triangular debería jugarse al tiempo');
+    comprobar(r.criterioCruce === 'puntos', 'el triangular debería decidirse por suma de puntos');
+    console.log('   ✓ atajo triangular 4×8 al tiempo, ganador por suma');
+  }
 }
 
 // ---------------------------------------------------------------------------

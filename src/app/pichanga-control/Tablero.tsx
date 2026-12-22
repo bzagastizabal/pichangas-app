@@ -9,15 +9,18 @@ import {
   finPorRegla,
   formatearReloj,
   colorDe,
+  ladoDeSerie,
   nombreDe,
   partidoEmpezado,
   pausa,
   registrarResultado,
   restanteMs,
+  serieEnCancha,
   sumarPuntos,
+  vueltasDe,
 } from '@/lib/pichanga-control/motor';
 import { colorEquipo } from '@/lib/pichanga-control/tipos';
-import type { CodigoDecision, Jornada, Lado } from '@/lib/pichanga-control/tipos';
+import type { CodigoDecision, Jornada, Lado, SerieCruce } from '@/lib/pichanga-control/tipos';
 import { Avisos, BotonTactil, Chip, Panel, type Tono } from './piezas';
 import { useAvisosPartido } from './useAvisosPartido';
 import { etiquetaSeg } from '@/lib/cronometro-avisos';
@@ -29,6 +32,7 @@ const ETIQUETA_CODIGO: Record<CodigoDecision, { texto: string; tono: Tono }> = {
   par_pendiente: { texto: '✨ Cruce que faltaba', tono: 'verde' },
   rotacion_cruces: { texto: '🔀 Rotación por cruces pendientes', tono: 'cielo' },
   repeticion: { texto: '♻️ Cruce repetido', tono: 'ambar' },
+  cuarto: { texto: '🧩 Cuarto del cruce', tono: 'cielo' },
   cola: { texto: '📋 Siguiente de la cola', tono: 'zinc' },
   manual: { texto: '✋ Fijado a mano', tono: 'zinc' },
 };
@@ -89,6 +93,10 @@ export function Tablero({
   const visitante = nombreDe(j, cancha.visitanteId);
   const etiqueta = ETIQUETA_CODIGO[cancha.codigo];
   const ultimoMinuto = restante <= 60_000 && restante > 0;
+  // Formato por cuartos: lo que importa no es este enfrentamiento sino el
+  // cruce completo, así que el acumulado va a la vista mientras se juega.
+  const vueltas = vueltasDe(j);
+  const serie = vueltas > 1 ? serieEnCancha(j) : null;
 
   function puntos(lado: Lado, n: number) {
     const siguiente = sumarPuntos(j, lado, n);
@@ -137,8 +145,17 @@ export function Tablero({
           <Chip tono={etiqueta.tono} titulo={cancha.motivo}>
             {etiqueta.texto}
           </Chip>
-          {cancha.repeticiones > 0 && (
-            <Chip tono="ambar" titulo="Ya se enfrentaron antes">
+          {serie && (
+            <Chip
+              tono="cielo"
+              titulo={`El formato pide ${vueltas} enfrentamientos entre estos dos equipos`}
+            >
+              🧩 {j.reglas.cruceSeguido ? 'Cuarto' : 'Enfrentamiento'} {serie.jugados + 1} de{' '}
+              {vueltas}
+            </Chip>
+          )}
+          {cancha.repeticiones >= vueltas && (
+            <Chip tono="ambar" titulo="Ya completaron los enfrentamientos que pide el formato">
               {cancha.repeticiones + 1}ª vez
             </Chip>
           )}
@@ -174,6 +191,10 @@ export function Tablero({
       }
     >
       <p className="mb-3 text-xs text-zinc-400">{cancha.motivo}</p>
+
+      {serie && serie.jugados > 0 && (
+        <AcumuladoCruce j={j} serie={serie} localId={cancha.localId} visitanteId={cancha.visitanteId} />
+      )}
 
       {cambiando && (
         <CambioManual
@@ -389,6 +410,53 @@ export function Tablero({
         </div>
       )}
     </Panel>
+  );
+}
+
+/**
+ * Acumulado del cruce mientras se juega. En el formato por cuartos el
+ * enfrentamiento suelto no decide nada: lo que el equipo necesita saber en la
+ * cancha es cuanto va el partido completo y que le falta para darlo vuelta.
+ */
+function AcumuladoCruce({
+  j,
+  serie,
+  localId,
+  visitanteId,
+}: {
+  j: Jornada;
+  serie: SerieCruce;
+  localId: string;
+  visitanteId: string;
+}) {
+  const izq = ladoDeSerie(serie, localId);
+  const der = ladoDeSerie(serie, visitanteId);
+  const cl = colorEquipo(colorDe(j, localId));
+  const cv = colorEquipo(colorDe(j, visitanteId));
+  const porPuntos = j.reglas.criterioCruce === 'puntos' && serie.conMarcador;
+  const izqVa = porPuntos ? izq.favor : izq.ganados;
+  const derVa = porPuntos ? der.favor : der.ganados;
+  return (
+    <div className="mb-3 rounded-xl border border-sky-400/20 bg-sky-500/5 px-3 py-2">
+      <p className="text-[11px] uppercase tracking-wide text-sky-300/80">
+        Acumulado del cruce · {serie.jugados} de {serie.objetivo}{' '}
+        {j.reglas.cruceSeguido ? 'cuartos' : 'enfrentamientos'} jugados
+      </p>
+      <p className="mt-1 flex flex-wrap items-baseline gap-2 font-[family-name:var(--font-orbitron)] text-lg font-bold tabular-nums">
+        <span style={{ color: cl.hex }}>{nombreDe(j, localId)}</span>
+        <span className={izqVa > derVa ? 'text-emerald-300' : 'text-white'}>{izqVa}</span>
+        <span className="text-zinc-500">–</span>
+        <span className={derVa > izqVa ? 'text-emerald-300' : 'text-white'}>{derVa}</span>
+        <span style={{ color: cv.hex }}>{nombreDe(j, visitanteId)}</span>
+      </p>
+      <p className="mt-0.5 text-[11px] text-zinc-400">
+        {porPuntos
+          ? `Gana el cruce quien sume más puntos. Enfrentamientos: ${izq.ganados}-${der.ganados}.`
+          : `Gana el cruce quien se lleve más enfrentamientos.${
+              serie.conMarcador ? ` Puntos: ${izq.favor}-${der.favor}.` : ''
+            }`}
+      </p>
+    </div>
   );
 }
 
