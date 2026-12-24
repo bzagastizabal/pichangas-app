@@ -10,18 +10,26 @@
 // invariantes después de CADA partido. Sale con código 1 si algo falla.
 
 import {
+  acumuladoFicha,
   agregarEquipo,
+  agregarProrroga,
   contarCruces,
   crearJornada,
   crucePendiente,
+  cuartosDe,
   deshacer,
   editarPartido,
+  esFicha,
   estadisticas,
+  fichaDePartido,
   fijarPuntos,
   finPorRegla,
   iniciarJornada,
   liguilla,
+  marcadorFicha,
+  nombrePeriodo,
   partidosSeguidos,
+  periodoEnCancha,
   quitarPartido,
   registrarResultado,
   resultadoDePuntos,
@@ -39,8 +47,12 @@ import {
 } from '../src/lib/pichanga-control/simulador';
 import {
   LIMITE_VICTORIAS,
+  MINIMO_FICHA,
   MODALIDADES,
+  minimoEquipos,
+  REGLAS_FICHA,
   REGLAS_TRIANGULAR,
+  reglasFicha,
   type Jornada,
   type Modalidad,
   type Reglas,
@@ -872,6 +884,250 @@ titulo('7. Formato por cuartos (varios enfrentamientos por pareja)');
     comprobar(r.jugarAlTiempo, 'el triangular debería jugarse al tiempo');
     comprobar(r.criterioCruce === 'puntos', 'el triangular debería decidirse por suma de puntos');
     console.log('   ✓ atajo triangular 4×8 al tiempo, ganador por suma');
+  }
+}
+
+
+// ---------------------------------------------------------------------------
+//
+// La ficha de partido: dos equipos, un partido, N periodos. Lo que hay que
+// sostener es que el partido CIERRA exacto (no se arma un quinto cuarto solo),
+// que los lados no rotan, que el total es la suma de los parciales y que el
+// tiempo extra se agrega sin tocar lo ya jugado.
+
+titulo('8. Ficha de partido (2 equipos)');
+{
+  function fichaNueva(cuartos: number, minutos: number, n = 2, extra?: Partial<Reglas>): Jornada {
+    let j = crearJornada({
+      modalidad: 'partido',
+      creadaMs: 0,
+      reglas: { ...reglasFicha(cuartos, minutos), ...extra },
+    });
+    for (const nombre of nombres(n)) j = agregarEquipo(j, nombre, 0);
+    return iniciarJornada(j, 0);
+  }
+  /** Cierra el periodo con ese marcador y el reloj gastado (se jugó entero). */
+  function cerrar(j: Jornada, pl: number, pv: number, t: number): Jornada {
+    const gastado: Jornada = { ...j, reloj: { corriendo: false, inicioMs: null, restanteMs: 0 } };
+    return registrarResultado(
+      fijarPuntos(gastado, pl, pv),
+      { resultado: resultadoDePuntos(pl, pv), motivoFin: 'tiempo' },
+      t,
+    );
+  }
+
+  // a) Dos equipos alcanzan: el mínimo de la ficha es 2 y el de las otras, 3.
+  {
+    comprobar(minimoEquipos('partido') === MINIMO_FICHA, 'la ficha debería arrancar con 2 equipos');
+    comprobar(minimoEquipos('inteligente') === 3, 'las otras modalidades siguen pidiendo 3');
+    const j = fichaNueva(4, 10);
+    comprobar(j.iniciada, 'la ficha debería iniciar con dos equipos');
+    comprobar(esFicha(j), 'la jornada debería reconocerse como ficha');
+    let corta = crearJornada({ modalidad: 'inteligente', creadaMs: 0 });
+    for (const nombre of nombres(2)) corta = agregarEquipo(corta, nombre, 0);
+    comprobar(
+      !iniciarJornada(corta, 0).iniciada,
+      'la rotación inteligente NO debería iniciar con dos equipos',
+    );
+  }
+
+  // b) Cuatro cuartos exactos: ni uno más, y después no hay partido.
+  {
+    let j = fichaNueva(4, 10);
+    comprobar(vueltasDe(j) === 4 && cuartosDe(j) === 4, 'el formato debería pedir 4 periodos');
+    const a = j.equipos[0].id;
+    const b = j.equipos[1].id;
+    let t = 0;
+    const parciales: [number, number][] = [
+      [18, 15],
+      [12, 20],
+      [9, 9],
+      [11, 14],
+    ];
+    for (const [pl, pv] of parciales) {
+      comprobar(j.cancha != null, 'debería haber periodo armado');
+      comprobar(
+        j.cancha?.localId === a && j.cancha?.visitanteId === b,
+        'los lados de la ficha no deberían rotar entre periodos',
+      );
+      comprobar(j.retorno === null, 'la ficha nunca debería generar retorno obligatorio');
+      comprobar(j.cola.length === 0, 'con dos equipos en cancha la cola debería estar vacía');
+      comprobar(
+        j.equipos.every((e) => j.esperaDesdeMs[e.id] === null),
+        'los dos equipos deberían figurar en cancha, no esperando',
+      );
+      t += 600_000;
+      j = cerrar(j, pl, pv, t);
+    }
+    comprobar(j.historial.length === 4, `deberían salir 4 periodos y salieron ${j.historial.length}`);
+    comprobar(j.cancha === null, 'con los 4 periodos jugados no debería armarse otro');
+    const f = fichaDePartido(j);
+    comprobar(f != null, 'debería existir la ficha');
+    comprobar(f!.puntosA === 50 && f!.puntosB === 58, `la suma debería ser 50-58 y fue ${f!.puntosA}-${f!.puntosB}`);
+    comprobar(f!.ganadorId === b, 'debería ganar el que más sumó');
+    comprobar(f!.completo && !f!.empatado, 'el partido debería estar completo y con ganador');
+    comprobar(f!.ganadosA === 1 && f!.ganadosB === 2 && f!.empatados === 1, 'periodos 1-2 con uno empatado');
+    comprobar(f!.periodos.length === 4, 'la ficha debería tener 4 filas de periodo');
+    comprobar(
+      f!.periodos.map((x) => x.corta).join(',') === 'C1,C2,C3,C4',
+      'con 4 periodos las etiquetas deberían ser C1…C4',
+    );
+    comprobar(
+      f!.periodos.every((x) => x.jugado && x.numero != null),
+      'los 4 periodos deberían figurar jugados',
+    );
+    console.log(`   ✓ 4 cuartos exactos: ${f!.puntosA}-${f!.puntosB}, ganó por suma, cancha vacía al final`);
+  }
+
+  // c) El total en vivo = parciales cerrados + lo que va del periodo.
+  {
+    let j = fichaNueva(4, 10);
+    j = cerrar(j, 20, 11, 600_000);
+    const acum = acumuladoFicha(j);
+    comprobar(acum.local === 20 && acum.visitante === 11, 'el acumulado debería traer el primer cuarto');
+    const vivo = fijarPuntos(j, 5, 3);
+    const tv = marcadorFicha(vivo);
+    comprobar(tv.local === 25 && tv.visitante === 14, `la TV debería ver 25-14 y vio ${tv.local}-${tv.visitante}`);
+    const p = periodoEnCancha(vivo);
+    comprobar(p?.corta === 'C2' && p?.total === 4, 'debería estar jugándose el C2 de 4');
+    const f = fichaDePartido(vivo);
+    comprobar(f!.periodos[1].enCurso, 'el segundo periodo debería figurar en curso');
+    comprobar(f!.puntosA === 20, 'la ficha no debería sumar el periodo abierto a los cerrados');
+  }
+
+  // d) Tiempo extra: empate en la suma, se agrega un periodo y decide.
+  {
+    let j = fichaNueva(2, 20);
+    comprobar(
+      nombrePeriodo(0, 2).corta === 'T1' && nombrePeriodo(1, 2).nombre === 'Tiempo 2',
+      'con 2 periodos deberían llamarse tiempos',
+    );
+    j = cerrar(j, 30, 28, 1_200_000);
+    j = cerrar(j, 20, 22, 2_400_000);
+    let f = fichaDePartido(j)!;
+    comprobar(f.completo && f.empatado, `50-50 debería quedar empatado y quedó ${f.puntosA}-${f.puntosB}`);
+    comprobar(j.cancha === null, 'el partido empatado no debería armar otro periodo solo');
+    j = agregarProrroga(j, 2_500_000);
+    comprobar(j.reglas.prorrogas === 1, 'debería quedar una prórroga concedida');
+    comprobar(j.reglas.duracionSeg === 300, 'el tiempo extra debería durar 5 min');
+    comprobar(j.cancha != null, 'la prórroga debería armar el periodo extra');
+    const pe = periodoEnCancha(j);
+    comprobar(pe?.corta === 'TE1' && pe?.extra === true, `el periodo debería ser TE1 y fue ${pe?.corta}`);
+    comprobar(vueltasDe(j) === 3 && cuartosDe(j) === 2, 'el formato sigue siendo de 2 periodos + 1 extra');
+    j = cerrar(j, 8, 5, 2_800_000);
+    f = fichaDePartido(j)!;
+    comprobar(f.ganadorId === j.equipos[0].id, 'el tiempo extra debería decidir el partido');
+    comprobar(f.puntosA === 58 && f.puntosB === 55, `debería quedar 58-55 y quedó ${f.puntosA}-${f.puntosB}`);
+    comprobar(f.periodos[2].corta === 'TE1' && f.periodos[2].duracionSeg === 300, 'el extra duró 5 min');
+    comprobar(f.periodos[0].duracionSeg === 1200, 'los periodos ya jugados conservan su duración');
+    console.log('   ✓ empate 50-50 → tiempo extra de 5 min → 58-55, sin tocar lo ya jugado');
+  }
+
+  // e) El criterio por periodos ganados decide distinto que la suma.
+  {
+    let j = fichaNueva(4, 10, 2, { criterioCruce: 'enfrentamientos' });
+    let t = 0;
+    for (const [pl, pv] of [[8, 9], [8, 9], [8, 9], [30, 10]] as [number, number][]) {
+      t += 600_000;
+      j = cerrar(j, pl, pv, t);
+    }
+    const porPeriodos = fichaDePartido(j)!;
+    comprobar(porPeriodos.puntosA === 54 && porPeriodos.puntosB === 37, 'la suma debería ser 54-37');
+    comprobar(
+      porPeriodos.ganadorId === j.equipos[1].id,
+      'por periodos ganados debería ganar el que se llevó 3 cuartos',
+    );
+    const porSuma = fichaDePartido({ ...j, reglas: { ...j.reglas, criterioCruce: 'puntos' } })!;
+    comprobar(porSuma.ganadorId === j.equipos[0].id, 'por suma debería ganar el del 54-37');
+    console.log('   ✓ 54-37 con 3 cuartos perdidos: cada criterio da un ganador distinto');
+  }
+
+  // f) Sin marcador la ficha cae a periodos ganados (no hay suma que contar).
+  {
+    let j = fichaNueva(4, 10, 2, { llevarMarcador: false });
+    let t = 0;
+    for (const r of ['local', 'visitante', 'local', 'empate'] as Resultado[]) {
+      t += 600_000;
+      j = registrarResultado(j, { resultado: r, motivoFin: 'tiempo' }, t);
+    }
+    const f = fichaDePartido(j)!;
+    comprobar(!f.conMarcador, 'la ficha debería saber que no hubo marcador');
+    comprobar(f.ganadorId === j.equipos[0].id, 'sin puntos debería ganar quien se llevó más periodos');
+    comprobar(f.puntosA === 0 && f.puntosB === 0, 'sin marcador no debería inventar puntos');
+  }
+
+  // g) Con más de dos anotados juegan los dos primeros y se avisa.
+  {
+    const j = fichaNueva(4, 10, 4);
+    comprobar(
+      j.cancha?.localId === j.equipos[0].id && j.cancha?.visitanteId === j.equipos[1].id,
+      'con 4 anotados la ficha debería armar a los dos primeros',
+    );
+    comprobar(
+      j.cancha!.conflictos.some((c) => c.includes('dos equipos')),
+      'debería avisar que los demás no juegan',
+    );
+  }
+
+  // h) Las etiquetas de los periodos según el formato.
+  {
+    comprobar(nombrePeriodo(0, 4).corta === 'C1', '4 periodos → cuartos');
+    comprobar(nombrePeriodo(2, 3).corta === 'P3', '3 periodos → periodos');
+    comprobar(nombrePeriodo(4, 4).corta === 'TE1', 'el quinto de un 4×N es tiempo extra');
+    comprobar(nombrePeriodo(5, 4).nombre === 'Tiempo extra 2', 'el sexto es el segundo extra');
+    comprobar(REGLAS_FICHA.vueltas === 4 && REGLAS_FICHA.duracionSeg === 600, 'el preset es 4 × 10 min');
+    comprobar(REGLAS_FICHA.jugarAlTiempo && REGLAS_FICHA.llevarMarcador, 'el preset juega al tiempo con marcador');
+  }
+
+  // i) Corregir el acta corrige la ficha: el total se deriva, no se guarda.
+  {
+    let j = fichaNueva(2, 20);
+    j = cerrar(j, 10, 20, 1_200_000);
+    j = cerrar(j, 10, 5, 2_400_000);
+    comprobar(fichaDePartido(j)!.ganadorId === j.equipos[1].id, 'con 20-25 debería ganar el segundo');
+    comprobar(
+      j.historial.every((x) => x.monedaId === null),
+      'en la ficha un periodo empatado no debería lanzar moneda',
+    );
+    const corregida = editarPartido(j, 1, { puntosLocal: 30, puntosVisitante: 20 });
+    const f = fichaDePartido(corregida)!;
+    comprobar(f.puntosA === 40 && f.puntosB === 25, `corregir el acta debería dar 40-25 y dio ${f.puntosA}-${f.puntosB}`);
+    comprobar(f.ganadorId === corregida.equipos[0].id, 'corregir el acta debería cambiar el ganador');
+    console.log('   ✓ corregir un periodo en el acta recalcula el total y el ganador');
+  }
+
+  // j) El reparto con el marcador de la TV: se empuja el TOTAL y lo que llega
+  //    de vuelta se descuenta para dejar el parcial del periodo.
+  {
+    let j = fichaNueva(4, 10);
+    j = cerrar(j, 20, 11, 600_000);
+    j = fijarPuntos(j, 7, 3);
+    const tv = marcadorFicha(j);
+    comprobar(tv.local === 27 && tv.visitante === 14, 'la TV debería ver el total 27-14');
+    // Alguien anota desde el panel del marcador: la fila pasa a 29-14.
+    const base = acumuladoFicha(j);
+    const adoptada = fijarPuntos(j, 29 - base.local, 14 - base.visitante);
+    comprobar(
+      adoptada.puntosLocal === 9 && adoptada.puntosVisitante === 3,
+      `adoptar 29-14 debería dejar el parcial en 9-3 y dejó ${adoptada.puntosLocal}-${adoptada.puntosVisitante}`,
+    );
+    comprobar(marcadorFicha(adoptada).local === 29, 'y el total vuelve a coincidir con la TV');
+    // Si alguien pone el marcador por DEBAJO del acumulado, el parcial no se
+    // va a negativo (el reset de puntos del marcador es un botón real).
+    const abajo = fijarPuntos(j, 5 - base.local, 2 - base.visitante);
+    comprobar(abajo.puntosLocal === 0 && abajo.puntosVisitante === 0, 'el parcial nunca debería ser negativo');
+    console.log('   ✓ la TV ve el total del partido y lo que llega de vuelta se descuenta');
+  }
+
+  // k) Las otras modalidades no se enteran de las prórrogas.
+  {
+    let otra = crearJornada({ modalidad: 'todos_contra_todos', creadaMs: 0, reglas: { vueltas: 4, prorrogas: 3 } });
+    for (const nombre of nombres(3)) otra = agregarEquipo(otra, nombre, 0);
+    otra = iniciarJornada(otra, 0);
+    comprobar(vueltasDe(otra) === 4, 'fuera de la ficha las prórrogas no suman periodos');
+    comprobar(agregarProrroga(otra, 0) === otra, 'no se debería poder prorrogar una pichanga');
+    const ac = acumuladoFicha(otra);
+    comprobar(ac.local === 0 && ac.visitante === 0, 'fuera de la ficha no hay acumulado');
   }
 }
 

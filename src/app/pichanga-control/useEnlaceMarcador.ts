@@ -23,11 +23,13 @@ import { createClient } from '@/lib/supabase/client';
 import { accionReloj, masNuevo } from '@/lib/marcador-acciones';
 import { canalFast, type EventoFast } from '@/lib/marcador-broadcast';
 import {
+  acumuladoFicha,
   adoptarReloj,
   ajustarReloj,
   colorDe,
   enlazarMarcador,
   fijarPuntos,
+  marcadorFicha,
   fijarRestante,
   nombreDe,
   pausa,
@@ -244,8 +246,14 @@ export function useEnlaceMarcador({
     puntosVistos.current = ahora;
     if (!previos) return; // primer vistazo: no hay cambio que adoptar
     if (previos.l === ahora.l && previos.v === ahora.v) return;
-    if (ahora.l === j.puntosLocal && ahora.v === j.puntosVisitante) return;
-    aplicar((x) => fijarPuntos(x, ahora.l, ahora.v));
+    // En la ficha el marcador lleva el TOTAL del partido: lo que se anota aquí
+    // es el parcial del periodo, así que hay que descontar lo ya jugado.
+    const mio = marcadorFicha(j);
+    if (ahora.l === mio.local && ahora.v === mio.visitante) return;
+    aplicar((x) => {
+      const base = acumuladoFicha(x);
+      return fijarPuntos(x, ahora.l - base.local, ahora.v - base.visitante);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- solo reacciona a lo que llega del marcador
   }, [marcador, aplicar]);
 
@@ -262,7 +270,10 @@ export function useEnlaceMarcador({
     if (nv !== marcador.nombre_visitante) cambios.nombreVisitante = nv;
     if (cl !== marcador.color_local) cambios.colorLocal = cl;
     if (cv !== marcador.color_visitante) cambios.colorVisitante = cv;
-    const propios = { l: j.puntosLocal, v: j.puntosVisitante };
+    // Lo que ve la TV: el marcador del partido. Fuera de la ficha es
+    // exactamente `j.puntosLocal/Visitante` (el acumulado vale cero).
+    const tv = marcadorFicha(j);
+    const propios = { l: tv.local, v: tv.visitante };
     const previos = puntosLocales.current;
     puntosLocales.current = propios;
     // La primera vuelta sí empuja: el marcador recién creado arranca en 0-0 y

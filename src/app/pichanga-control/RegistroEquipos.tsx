@@ -9,6 +9,7 @@ import {
   cambiarColorEquipo,
   cambiarModalidad,
   colorLibre,
+  esFicha,
   fijarReglas,
   formatearDuracion,
   iniciarJornada,
@@ -21,10 +22,13 @@ import {
 import {
   colorEquipo,
   CRITERIOS_CRUCE,
+  FORMATOS_FICHA,
   MAX_VUELTAS,
   MINIMO_EQUIPOS,
+  minimoEquipos,
   MODALIDADES,
   REGLAS_TRIANGULAR,
+  reglasFicha,
   type ColorEquipoId,
   type CriterioCruce,
   type Jornada,
@@ -49,7 +53,10 @@ export function RegistroEquipos({
   const [colorNuevo, setColorNuevo] = useState<ColorEquipoId | null>(null);
   const [coloreando, setColoreando] = useState<string | null>(null);
   const enCurso = j.iniciada;
-  const faltan = Math.max(0, MINIMO_EQUIPOS - j.equipos.length);
+  const ficha = esFicha(j);
+  const minimo = minimoEquipos(j.modalidad);
+  const faltan = Math.max(0, minimo - j.equipos.length);
+  const sobran = ficha ? Math.max(0, j.equipos.length - 2) : 0;
   const usados = new Set(j.equipos.map((e) => e.color));
   const colorSugerido = colorNuevo ?? colorLibre(j);
 
@@ -113,10 +120,17 @@ export function RegistroEquipos({
           />
         </div>
         {error && <p className="mt-2 text-xs text-red-300">{error}</p>}
-        {enCurso && (
+        {enCurso && !ficha && (
           <p className="mt-2 text-[11px] text-zinc-400">
             Los equipos que se agreguen ahora entran al final de la cola y, por tener menos
             partidos jugados, el sistema los hace entrar pronto.
+          </p>
+        )}
+        {sobran > 0 && (
+          <p className="mt-2 rounded-xl border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-[11px] text-amber-100">
+            La ficha es de dos equipos y hay {j.equipos.length} anotados: juegan{' '}
+            <b>{j.equipos[0]?.nombre}</b> y <b>{j.equipos[1]?.nombre}</b>, los dos primeros de la
+            lista. Mueve con ↑ ↓ a los que quieras que jueguen, o quita a los demás.
           </p>
         )}
 
@@ -254,19 +268,22 @@ export function RegistroEquipos({
               onClick={() => aplicar((x, now) => iniciarJornada(x, now))}
             >
               {faltan > 0
-                ? `Faltan ${faltan} equipo${faltan > 1 ? 's' : ''} para iniciar`
-                : '🏀 Iniciar la jornada'}
+                ? `Faltan ${faltan} equipo${faltan > 1 ? 's' : ''} para ${ficha ? 'el partido' : 'iniciar'}`
+                : ficha
+                  ? '🏀 Iniciar el partido'
+                  : '🏀 Iniciar la jornada'}
             </BotonTactil>
             <p className="mt-2 text-center text-[11px] text-zinc-500">
-              Mínimo {MINIMO_EQUIPOS} equipos. Con exactamente 3, nadie juega más de dos partidos
-              seguidos.
+              {ficha
+                ? 'La ficha es entre dos equipos: no hay cola, ni descansos, ni rotación.'
+                : `Mínimo ${MINIMO_EQUIPOS} equipos. Con exactamente 3, nadie juega más de dos partidos seguidos.`}
             </p>
           </div>
         )}
       </Panel>
 
       <Panel titulo="Modalidad de rotación" icono="🔀">
-        <div className="grid gap-2 sm:grid-cols-3">
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           {MODALIDADES.map((m) => {
             const activa = j.modalidad === m.id;
             return (
@@ -282,13 +299,18 @@ export function RegistroEquipos({
                 <p className="text-sm font-semibold">{m.nombre}</p>
                 <p className="mt-1 text-[11px] text-zinc-400">{m.resumen}</p>
                 <p className="mt-2 text-[11px] leading-relaxed text-zinc-500">{m.detalle}</p>
-                {m.garantizaLiguilla ? (
+                {m.garantizaLiguilla === null ? (
+                  <p className="mt-2 text-[11px] text-sky-300">📋 Un partido, dos equipos</p>
+                ) : m.garantizaLiguilla ? (
                   <p className="mt-2 text-[11px] text-emerald-300">✓ Completa la liguilla</p>
                 ) : (
                   <p className="mt-2 text-[11px] text-amber-300/80">
                     ⚠ No garantiza la liguilla completa
                   </p>
                 )}
+                <p className="mt-1 text-[11px] text-zinc-500">
+                  {m.minimo === 2 ? 'Exactamente 2 equipos' : `Desde ${m.minimo} equipos`}
+                </p>
               </button>
             );
           })}
@@ -329,7 +351,7 @@ export function RegistroEquipos({
             paso={1}
             min={1}
             max={99}
-            deshabilitado={!j.reglas.llevarMarcador}
+            deshabilitado={!j.reglas.llevarMarcador || j.reglas.jugarAlTiempo}
             onCambio={(v) =>
               aplicar((x, now) => fijarReglas(x, { ...x.reglas, puntosObjetivo: v }, now))
             }
@@ -340,7 +362,7 @@ export function RegistroEquipos({
             paso={1}
             min={0}
             max={99}
-            deshabilitado={!j.reglas.llevarMarcador}
+            deshabilitado={!j.reglas.llevarMarcador || j.reglas.jugarAlTiempo}
             onCambio={(v) =>
               aplicar((x, now) => fijarReglas(x, { ...x.reglas, diferenciaKo: v }, now))
             }
@@ -389,7 +411,124 @@ export function RegistroEquipos({
       </Panel>
 
       {j.modalidad === 'todos_contra_todos' && <ReglasDeCruce j={j} aplicar={aplicar} />}
+      {ficha && <FormatoDeFicha j={j} aplicar={aplicar} />}
     </div>
+  );
+}
+
+/**
+ * Formato de la ficha: en cuantos periodos se parte el partido, cuanto dura
+ * cada uno y con que se decide el ganador. Los atajos son los tres formatos
+ * que se juegan de verdad; los campos quedan para el que quiera otra cosa.
+ */
+function FormatoDeFicha({
+  j,
+  aplicar,
+}: {
+  j: Jornada;
+  aplicar: (f: (j: Jornada, nowMs: number) => Jornada) => void;
+}) {
+  const r = j.reglas;
+  const minutos = r.duracionSeg / 60;
+  const activo = FORMATOS_FICHA.find((f) => f.cuartos === r.vueltas && f.minutos === minutos);
+  const juego = Math.round((r.vueltas * r.duracionSeg) / 60);
+  const palabra = r.vueltas === 4 ? 'cuartos' : r.vueltas === 2 ? 'tiempos' : 'periodos';
+  return (
+    <Panel titulo="Formato de la ficha" icono="📋">
+      <div className="grid gap-2 sm:grid-cols-4">
+        {FORMATOS_FICHA.map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            onClick={() =>
+              aplicar((x, now) => fijarReglas(x, reglasFicha(f.cuartos, f.minutos, x.reglas), now))
+            }
+            className={`rounded-xl border px-3 py-2 text-left transition ${
+              activo?.id === f.id
+                ? 'border-orange-500/70 bg-orange-600/15'
+                : 'border-white/10 bg-black/20 hover:border-white/25'
+            }`}
+          >
+            <span className="block font-[family-name:var(--font-orbitron)] text-sm font-bold">
+              {f.nombre}
+            </span>
+            <span className="mt-0.5 block text-[11px] text-zinc-400">{f.detalle}</span>
+          </button>
+        ))}
+      </div>
+
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <Campo
+          etiqueta="Periodos"
+          valor={r.vueltas}
+          paso={1}
+          min={1}
+          max={MAX_VUELTAS}
+          onCambio={(v) =>
+            aplicar((x, now) => fijarReglas(x, { ...x.reglas, vueltas: v, prorrogas: 0 }, now))
+          }
+        />
+        <Campo
+          etiqueta="Duración de cada uno (min)"
+          valor={minutos}
+          paso={0.5}
+          min={0.5}
+          max={30}
+          onCambio={(v) =>
+            aplicar((x, now) => fijarReglas(x, { ...x.reglas, duracionSeg: v * 60 }, now))
+          }
+        />
+      </div>
+
+      <div className="mt-3">
+        <span className="mb-1 block text-[11px] uppercase tracking-wide text-zinc-400">
+          Quién gana el partido
+        </span>
+        <div className="grid gap-1.5 sm:grid-cols-2">
+          {CRITERIOS_CRUCE.map((c) => {
+            const act = r.criterioCruce === c.id;
+            return (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() =>
+                  aplicar((x, now) =>
+                    fijarReglas(x, { ...x.reglas, criterioCruce: c.id as CriterioCruce }, now),
+                  )
+                }
+                className={`rounded-lg border px-3 py-2 text-left text-xs transition ${
+                  act
+                    ? 'border-orange-500/70 bg-orange-600/15'
+                    : 'border-white/10 bg-black/20 hover:border-white/25'
+                }`}
+              >
+                <span className="font-semibold">
+                  {c.id === 'puntos' ? 'Suma de puntos' : `${palabra[0].toUpperCase()}${palabra.slice(1)} ganados`}
+                </span>
+                <span className="mt-0.5 block text-[11px] leading-relaxed text-zinc-400">
+                  {c.id === 'puntos'
+                    ? 'Como cualquier partido: gana quien más anotó en total.'
+                    : `Gana quien se lleve más ${palabra}; si empatan, decide la suma.`}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <p className="mt-3 rounded-xl border border-sky-400/20 bg-sky-500/5 px-3 py-2 text-[11px] leading-relaxed text-sky-200/90">
+        {r.vueltas} {palabra} de {formatearDuracion(r.duracionSeg)} = <strong>{juego} min</strong>{' '}
+        de juego. Cada periodo arranca en cero y el tablero muestra el total del partido; la ficha
+        guarda el parcial de cada uno. Si terminan iguales se agrega un tiempo extra desde la
+        ficha.
+        {r.prorrogas > 0 && (
+          <>
+            {' '}
+            Lleva {r.prorrogas} tiempo{r.prorrogas > 1 ? 's' : ''} extra.
+          </>
+        )}
+      </p>
+    </Panel>
   );
 }
 

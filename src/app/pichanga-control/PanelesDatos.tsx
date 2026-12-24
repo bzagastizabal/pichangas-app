@@ -3,8 +3,10 @@
 
 import { useState } from 'react';
 import {
+  cuartosDe,
   deshacer,
   editarPartido,
+  esFicha,
   estadisticas,
   formatearDuracion,
   ladoDeSerie,
@@ -12,6 +14,7 @@ import {
   matrizCruces,
   colorDe,
   nombreDe,
+  nombrePeriodo,
   puedeDeshacer,
   quitarPartido,
   resultadoDePuntos,
@@ -27,6 +30,7 @@ import {
   type Resultado,
   type SerieCruce,
 } from '@/lib/pichanga-control/tipos';
+import { ResumenFicha } from './FichaPartido';
 import { BotonTactil, Chip, Panel, PuntoColor, Vacio, plural } from './piezas';
 
 export function PanelMatriz({ j }: { j: Jornada }) {
@@ -209,6 +213,7 @@ export function PanelEstadisticas({ j, ahora }: { j: Jornada; ahora: number }) {
   const [porVictorias, setPorVictorias] = useState(false);
   const stats = estadisticas(j, ahora);
   const conMarcador = j.historial.some((p) => p.conMarcador);
+  const ficha = esFicha(j);
   const lista = porVictorias
     ? [...stats].sort(
         (a, b) =>
@@ -247,9 +252,15 @@ export function PanelEstadisticas({ j, ahora }: { j: Jornada; ahora: number }) {
                 </th>
               )}
               <th className="px-1 text-center" title="Tiempo en cancha">Cancha</th>
-              <th className="px-1 text-center" title="Tiempo esperando">Espera</th>
-              <th className="px-1 text-center" title="Veces que entró a la cancha">Entradas</th>
-              <th className="px-1 text-center" title="Cruces que le faltan">Faltan</th>
+              {/* Esperar, entrar y los cruces que faltan son cosas de la
+                  rotación: en una ficha de dos equipos no existen. */}
+              {!ficha && (
+                <>
+                  <th className="px-1 text-center" title="Tiempo esperando">Espera</th>
+                  <th className="px-1 text-center" title="Veces que entró a la cancha">Entradas</th>
+                  <th className="px-1 text-center" title="Cruces que le faltan">Faltan</th>
+                </>
+              )}
             </tr>
           </thead>
           <tbody>
@@ -288,22 +299,26 @@ export function PanelEstadisticas({ j, ahora }: { j: Jornada; ahora: number }) {
                 <td className="px-1 text-center text-zinc-400">
                   {formatearDuracion(s.tiempoCanchaSeg)}
                 </td>
-                <td className="px-1 text-center text-zinc-400">
-                  {formatearDuracion(s.tiempoEsperaSeg)}
-                </td>
-                <td className="px-1 text-center text-zinc-400">{s.ingresos}</td>
-                <td className="px-1 text-center">
-                  {s.rivalesPendientes.length === 0 ? (
-                    <span className="text-emerald-400" title="Ya jugó contra todos">✓</span>
-                  ) : (
-                    <span
-                      className="text-zinc-300"
-                      title={s.rivalesPendientes.map((r) => nombreDe(j, r)).join(', ')}
-                    >
-                      {s.rivalesPendientes.length}
-                    </span>
-                  )}
-                </td>
+                {!ficha && (
+                  <>
+                    <td className="px-1 text-center text-zinc-400">
+                      {formatearDuracion(s.tiempoEsperaSeg)}
+                    </td>
+                    <td className="px-1 text-center text-zinc-400">{s.ingresos}</td>
+                    <td className="px-1 text-center">
+                      {s.rivalesPendientes.length === 0 ? (
+                        <span className="text-emerald-400" title="Ya jugó contra todos">✓</span>
+                      ) : (
+                        <span
+                          className="text-zinc-300"
+                          title={s.rivalesPendientes.map((r) => nombreDe(j, r)).join(', ')}
+                        >
+                          {s.rivalesPendientes.length}
+                        </span>
+                      )}
+                    </td>
+                  </>
+                )}
               </tr>
             ))}
           </tbody>
@@ -338,7 +353,9 @@ export function PanelHistorial({
       icono="📜"
       extra={
         <>
-          <Chip tono="zinc">{plural(j.historial.length, 'partido')}</Chip>
+          <Chip tono="zinc">
+            {plural(j.historial.length, esFicha(j) ? 'periodo' : 'partido')}
+          </Chip>
           {puede && (
             <BotonTactil
               tono="ambar"
@@ -395,7 +412,7 @@ export function PanelHistorial({
                 <div className="mt-1 flex flex-wrap items-center gap-1 pl-9 text-[11px] text-zinc-500">
                   {p.resultado === 'empate' ? (
                     <Chip tono="ambar">
-                      🪙 Empate{p.monedaId ? ` · prioridad ${nombreDe(j, p.monedaId)}` : ''}
+                      {p.monedaId ? `🪙 Empate · prioridad ${nombreDe(j, p.monedaId)}` : '🤝 Empate'}
                     </Chip>
                   ) : (
                     <span>Ganó {nombreDe(j, ganoLocal ? p.localId : p.visitanteId)}</span>
@@ -404,7 +421,14 @@ export function PanelHistorial({
                   {p.duracionSeg > 0 && <span>· {formatearDuracion(p.duracionSeg)}</span>}
                   {!p.conMarcador && <span>· sin marcador</span>}
                   {p.obligatorio && <Chip tono="violeta">🔁 Retorno</Chip>}
-                  {p.nuevoCruce ? (
+                  {/* En la ficha los partidos del acta son los periodos de UNO
+                      solo: "3ª vez" diría que se repitió un cruce que en
+                      realidad es el tercer cuarto. */}
+                  {esFicha(j) ? (
+                    <Chip tono={p.repeticiones >= cuartosDe(j) ? 'violeta' : 'cielo'}>
+                      📋 {nombrePeriodo(p.repeticiones, cuartosDe(j)).nombre}
+                    </Chip>
+                  ) : p.nuevoCruce ? (
                     <Chip tono="verde">✨ Cruce nuevo</Chip>
                   ) : (
                     <Chip tono="ambar">♻️ {p.repeticiones + 1}ª vez</Chip>
@@ -600,6 +624,9 @@ const MEDALLAS = ['🥇', '🥈', '🥉'];
  * mentir. Si la brecha es grande, lo dice.
  */
 export function ResumenJornada({ j, ahora }: { j: Jornada; ahora: number }) {
+  // La ficha tiene su propio cierre: un partido entre dos equipos no se
+  // resume con un podio.
+  if (esFicha(j)) return <ResumenFicha j={j} ahora={ahora} />;
   const filas = estadisticas(j, ahora);
   const l = liguilla(j);
   const jugados = filas.map((f) => f.jugados);

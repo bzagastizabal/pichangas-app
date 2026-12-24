@@ -5,6 +5,9 @@
 import { useEffect, useState } from 'react';
 import { desbloquearAudio, tocarBeep, tocarBocina } from '@/lib/audio-marcador';
 import {
+  acumuladoFicha,
+  esFicha,
+  fichaDePartido,
   fijarEnfrentamiento,
   finPorRegla,
   formatearReloj,
@@ -12,8 +15,10 @@ import {
   ladoDeSerie,
   nombreDe,
   partidoEmpezado,
+  periodoEnCancha,
   pausa,
   registrarResultado,
+  resultadoDePuntos,
   restanteMs,
   serieEnCancha,
   sumarPuntos,
@@ -77,11 +82,31 @@ export function Tablero({
   const hito = useAvisosPartido(j, sonido);
 
   if (!cancha) {
+    // En la ficha, quedarse sin partido es el final normal (se jugaron todos
+    // los periodos), no un problema de equipos disponibles.
+    const fin = esFicha(j) ? fichaDePartido(j) : null;
     return (
-      <Panel titulo="Partido actual" icono="🏀">
-        <p className="py-8 text-center text-sm text-amber-200">
-          No hay enfrentamiento armado. Revisa los avisos: suele faltar un equipo disponible.
-        </p>
+      <Panel titulo={fin ? 'Partido terminado' : 'Partido actual'} icono={fin ? '🏁' : '🏀'}>
+        {fin ? (
+          <div className="py-6 text-center">
+            <p className="font-[family-name:var(--font-orbitron)] text-3xl font-black tabular-nums">
+              {nombreDe(j, fin.aId)} {fin.puntosA} – {fin.puntosB} {nombreDe(j, fin.bId)}
+            </p>
+            <p className="mt-2 text-sm text-zinc-300">
+              {fin.ganadorId
+                ? `🏆 Ganó ${nombreDe(j, fin.ganadorId)} · ${fin.detalle}`
+                : '🤝 Quedaron iguales: agrega un tiempo extra desde la ficha para desempatar.'}
+            </p>
+            <p className="mt-1 text-[11px] text-zinc-500">
+              Se jugaron los {fin.total} periodos. El acta queda en la ficha de abajo; para
+              guardarla, cierra la jornada.
+            </p>
+          </div>
+        ) : (
+          <p className="py-8 text-center text-sm text-amber-200">
+            No hay enfrentamiento armado. Revisa los avisos: suele faltar un equipo disponible.
+          </p>
+        )}
       </Panel>
     );
   }
@@ -96,7 +121,13 @@ export function Tablero({
   // Formato por cuartos: lo que importa no es este enfrentamiento sino el
   // cruce completo, así que el acumulado va a la vista mientras se juega.
   const vueltas = vueltasDe(j);
-  const serie = vueltas > 1 ? serieEnCancha(j) : null;
+  const ficha = esFicha(j);
+  const serie = !ficha && vueltas > 1 ? serieEnCancha(j) : null;
+  // En la ficha el numero grande es el marcador DEL PARTIDO: los periodos
+  // anteriores ya cerrados mas lo que va de este. Nadie mira un partido de
+  // basquet para enterarse de como va el tercer cuarto por separado.
+  const acum = ficha ? acumuladoFicha(j) : { local: 0, visitante: 0 };
+  const periodo = periodoEnCancha(j);
 
   function puntos(lado: Lado, n: number) {
     const siguiente = sumarPuntos(j, lado, n);
@@ -138,13 +169,22 @@ export function Tablero({
 
   return (
     <Panel
-      titulo={`Partido ${j.historial.length + 1}`}
+      titulo={periodo ? `${periodo.nombre} de ${periodo.total}` : `Partido ${j.historial.length + 1}`}
       icono="🏀"
       extra={
         <>
-          <Chip tono={etiqueta.tono} titulo={cancha.motivo}>
-            {etiqueta.texto}
-          </Chip>
+          {periodo ? (
+            <Chip
+              tono={periodo.extra ? 'violeta' : 'cielo'}
+              titulo="Ficha de partido: el marcador grande es el total del partido"
+            >
+              📋 {periodo.corta} de {periodo.total}
+            </Chip>
+          ) : (
+            <Chip tono={etiqueta.tono} titulo={cancha.motivo}>
+              {etiqueta.texto}
+            </Chip>
+          )}
           {serie && (
             <Chip
               tono="cielo"
@@ -179,7 +219,7 @@ export function Tablero({
               📺 Marcador sin conexión
             </Chip>
           )}
-          {!empezado && !modoTv && (
+          {!empezado && !modoTv && !ficha && (
             <button
               onClick={() => setCambiando((c) => !c)}
               className="rounded-full bg-white/5 px-2 py-0.5 text-[11px] text-zinc-300 ring-1 ring-white/15"
@@ -190,7 +230,7 @@ export function Tablero({
         </>
       }
     >
-      <p className="mb-3 text-xs text-zinc-400">{cancha.motivo}</p>
+      {!ficha && <p className="mb-3 text-xs text-zinc-400">{cancha.motivo}</p>}
 
       {serie && serie.jugados > 0 && (
         <AcumuladoCruce j={j} serie={serie} localId={cancha.localId} visitanteId={cancha.visitanteId} />
@@ -288,7 +328,8 @@ export function Tablero({
           nombre={local}
           color={colorDe(j, cancha.localId)}
           tono="naranja"
-          puntos={j.puntosLocal}
+          puntos={ficha ? acum.local + j.puntosLocal : j.puntosLocal}
+          parcial={ficha && periodo ? { puntos: j.puntosLocal, etiqueta: periodo.corta } : null}
           conMarcador={marcador}
           ganando={Boolean(fin && fin.ganador === 'local')}
           onSumar={(n) => puntos('local', n)}
@@ -301,7 +342,10 @@ export function Tablero({
           nombre={visitante}
           color={colorDe(j, cancha.visitanteId)}
           tono="cielo"
-          puntos={j.puntosVisitante}
+          puntos={ficha ? acum.visitante + j.puntosVisitante : j.puntosVisitante}
+          parcial={
+            ficha && periodo ? { puntos: j.puntosVisitante, etiqueta: periodo.corta } : null
+          }
           conMarcador={marcador}
           ganando={Boolean(fin && fin.ganador === 'visitante')}
           onSumar={(n) => puntos('visitante', n)}
@@ -320,11 +364,26 @@ export function Tablero({
       )}
       {restante === 0 && !fin && (
         <p className="mt-3 rounded-xl border border-red-400/40 bg-red-500/10 px-3 py-2 text-center text-sm text-red-100">
-          ⏱ Se acabó el tiempo. Registra quién ganó, o empate si quedaron iguales.
+          {periodo
+            ? `⏱ Se acabó el ${periodo.nombre.toLowerCase()}. Ciérralo para que el parcial entre en la ficha.`
+            : '⏱ Se acabó el tiempo. Registra quién ganó, o empate si quedaron iguales.'}
         </p>
       )}
 
-      {empate ? (
+      {ficha && periodo ? (
+        <CierrePeriodo
+          j={j}
+          periodo={periodo}
+          local={local}
+          visitante={visitante}
+          conMarcador={marcador}
+          onCerrar={(resultado) =>
+            aplicar((x, now) => registrarResultado(x, { resultado }, now))
+          }
+          colorLocal={colorDe(j, cancha.localId)}
+          colorVisitante={colorDe(j, cancha.visitanteId)}
+        />
+      ) : empate ? (
         <div className="mt-4 rounded-2xl border border-amber-400/40 bg-amber-400/10 p-4">
           <p className="text-sm text-amber-100">
             🪙 <b>Empate</b>: los dos equipos descansan (regla 6). La moneda decide quién tiene
@@ -414,6 +473,69 @@ export function Tablero({
 }
 
 /**
+ * Cierre de un periodo de la ficha. Con marcador el ganador NO se pregunta: lo
+ * dicen los puntos del parcial, igual que en el acta. Un periodo empatado es
+ * normal en un partido por cuartos (y no manda a nadie a descansar, porque en
+ * la ficha no hay cola), asi que tampoco hay moneda que lanzar.
+ */
+function CierrePeriodo({
+  j,
+  periodo,
+  local,
+  visitante,
+  conMarcador,
+  colorLocal,
+  colorVisitante,
+  onCerrar,
+}: {
+  j: Jornada;
+  periodo: { indice: number; corta: string; nombre: string; extra: boolean; total: number };
+  local: string;
+  visitante: string;
+  conMarcador: boolean;
+  colorLocal: string;
+  colorVisitante: string;
+  onCerrar: (resultado: 'local' | 'visitante' | 'empate') => void;
+}) {
+  const ultimo = periodo.indice + 1 >= periodo.total;
+  if (!conMarcador) {
+    return (
+      <div className="mt-4 grid gap-2 sm:grid-cols-3">
+        <BotonGanador nombre={local} color={colorLocal} onClick={() => onCerrar('local')} />
+        <BotonTactil tono="ambar" className="py-4" onClick={() => onCerrar('empate')}>
+          🤝 Empate
+        </BotonTactil>
+        <BotonGanador
+          nombre={visitante}
+          color={colorVisitante}
+          onClick={() => onCerrar('visitante')}
+        />
+      </div>
+    );
+  }
+  const r = resultadoDePuntos(j.puntosLocal, j.puntosVisitante);
+  return (
+    <div className="mt-4">
+      <BotonTactil
+        tono="solido-ambar"
+        className="w-full py-4 text-base"
+        onClick={() => onCerrar(r)}
+      >
+        ✅ Cerrar {periodo.nombre} · {j.puntosLocal} – {j.puntosVisitante}
+      </BotonTactil>
+      <p className="mt-1.5 text-center text-[11px] text-zinc-400">
+        {r === 'empate'
+          ? `${periodo.corta} va empatado: se guarda así y los puntos suman igual al total.`
+          : `${periodo.corta} para ${r === 'local' ? local : visitante}. El parcial se guarda en la ficha y suma al total.`}{' '}
+        {ultimo
+          ? 'Es el último periodo: después queda el resultado final del partido.'
+          : `Después sigue ${periodo.indice + 2} de ${periodo.total}.`}
+      </p>
+    </div>
+  );
+}
+
+/**
  * Acumulado del cruce mientras se juega. En el formato por cuartos el
  * enfrentamiento suelto no decide nada: lo que el equipo necesita saber en la
  * cancha es cuanto va el partido completo y que le falta para darlo vuelta.
@@ -493,6 +615,7 @@ function LadoEquipo({
   color,
   tono,
   puntos,
+  parcial,
   conMarcador,
   ganando,
   onSumar,
@@ -505,6 +628,9 @@ function LadoEquipo({
   color: string;
   tono: 'naranja' | 'cielo';
   puntos: number;
+  // Ficha de partido: arriba va el total del partido y aqui lo que lleva
+  // anotado el periodo en curso. null en las demas modalidades.
+  parcial?: { puntos: number; etiqueta: string } | null;
   conMarcador: boolean;
   ganando: boolean;
   onSumar: (n: number) => void;
@@ -533,6 +659,11 @@ function LadoEquipo({
           className={`font-[family-name:var(--font-orbitron)] font-black tabular-nums text-white ${tamPuntos}`}
         >
           {puntos}
+        </p>
+      )}
+      {conMarcador && parcial && (
+        <p className="-mt-1 text-[11px] uppercase tracking-wide text-amber-300/90">
+          {parcial.etiqueta}: <b className="tabular-nums">{parcial.puntos}</b>
         </p>
       )}
       {conMarcador && !modoTv && (

@@ -11,6 +11,7 @@
 import { nuevoSlug } from './motor';
 import {
   COLORES_EQUIPO,
+  MAX_PRORROGAS,
   MAX_VUELTAS,
   REGLAS_POR_DEFECTO,
   type CriterioCruce,
@@ -39,7 +40,12 @@ export function guardadoVacio(): Guardado {
   return { version: VERSION, jornadas: [], activaId: null };
 }
 
-const MODALIDADES_VALIDAS: Modalidad[] = ['tradicional', 'todos_contra_todos', 'inteligente'];
+const MODALIDADES_VALIDAS: Modalidad[] = [
+  'tradicional',
+  'todos_contra_todos',
+  'inteligente',
+  'partido',
+];
 
 function num(x: unknown, pordefecto: number): number {
   return typeof x === 'number' && Number.isFinite(x) ? x : pordefecto;
@@ -111,6 +117,8 @@ export function normalizarJornada(bruto: unknown): Jornada | null {
         : ('puntos' as CriterioCruce),
     cruceSeguido: Boolean(reglasBrutas.cruceSeguido),
     jugarAlTiempo: Boolean(reglasBrutas.jugarAlTiempo),
+    // Jornadas guardadas antes de la ficha: sin tiempos extra.
+    prorrogas: Math.max(0, Math.min(MAX_PRORROGAS, Math.round(num(reglasBrutas.prorrogas, 0)))),
   };
   const ids = new Set(equipos.map((e) => e.id));
   const creadaMs = num(j.creadaMs, Date.now());

@@ -14,13 +14,14 @@ import { anunciarHito } from './useAvisosPartido';
 import { useMantenerPantalla } from '@/lib/wake-lock';
 import {
   cerrarJornada,
+  esFicha,
   reabrirJornada,
   reiniciarJornada,
   renombrarJornada,
   vueltasDe,
 } from '@/lib/pichanga-control/motor';
 import { jornadaDemo } from '@/lib/pichanga-control/simulador';
-import { MODALIDADES, type Jornada } from '@/lib/pichanga-control/tipos';
+import { MODALIDADES, REGLAS_FICHA, type Jornada } from '@/lib/pichanga-control/tipos';
 import {
   PanelCruces,
   PanelEstadisticas,
@@ -29,6 +30,7 @@ import {
   ResumenJornada,
 } from './PanelesDatos';
 import { PanelCola, PanelLiguilla, PanelSiguiente } from './PanelesRotacion';
+import { PanelFicha } from './FichaPartido';
 import { RegistroEquipos } from './RegistroEquipos';
 import { Tablero } from './Tablero';
 import { BotonTactil, Chip, Panel, plural, type Tono } from './piezas';
@@ -66,8 +68,19 @@ export function PichangaControl({
   const raiz = useRef<HTMLDivElement>(null);
   const wake = useMantenerPantalla(pantalla);
 
+  // La ficha esconde Matriz y Cruces: si la pestaña guardada era una de esas
+  // (la de arranque es Matriz), la vista se quedaría en blanco.
+  const pestanaActiva: Pestana =
+    jornada && esFicha(jornada) && (pestana === 'matriz' || pestana === 'cruces')
+      ? 'historial'
+      : pestana;
   const corriendo = jornada?.reloj.corriendo ?? false;
   const ahora = useAhora(corriendo ? 250 : 1000);
+
+  /** Jornada nueva ya configurada como ficha: dos equipos y 4 × 10 min. */
+  function crearFicha() {
+    crear({ modalidad: 'partido', reglas: { ...REGLAS_FICHA } });
+  }
 
   function pantallaCompleta() {
     const el = raiz.current;
@@ -139,6 +152,7 @@ export function PichangaControl({
           <Bienvenida
             jornadas={jornadas}
             onNueva={() => crear()}
+            onNuevaFicha={crearFicha}
             onDemo={() => importar(jornadaDemo())}
             onAbrir={elegir}
           />
@@ -149,6 +163,7 @@ export function PichangaControl({
               jornadas={jornadas}
               activa={jornada}
               onNueva={() => crear()}
+              onNuevaFicha={crearFicha}
               onDemo={() => importar(jornadaDemo())}
               onAbrir={elegir}
               onEliminar={eliminar}
@@ -196,9 +211,21 @@ export function PichangaControl({
                   enlace={enlace}
                 />
               </div>
-              <PanelSiguiente j={jornada} ahora={ahora} />
-              <PanelCola j={jornada} ahora={ahora} />
-              {!modoTv && <PanelLiguilla j={jornada} />}
+              {/* La ficha reemplaza a la rotación: con dos equipos no hay
+                  siguiente que anticipar, ni cola, ni liguilla. */}
+              {esFicha(jornada) ? (
+                !modoTv && (
+                  <div className="lg:col-span-3">
+                    <PanelFicha j={jornada} aplicar={aplicar} />
+                  </div>
+                )
+              ) : (
+                <>
+                  <PanelSiguiente j={jornada} ahora={ahora} />
+                  <PanelCola j={jornada} ahora={ahora} />
+                  {!modoTv && <PanelLiguilla j={jornada} />}
+                </>
+              )}
             </div>
 
             {!modoTv && (
@@ -206,12 +233,16 @@ export function PichangaControl({
                 <PanelEstadisticas j={jornada} ahora={ahora} />
 
                 <nav className="flex gap-1.5 overflow-x-auto pb-1">
-                  {PESTANAS.filter((p) => p.id !== 'cruces' || vueltasDe(jornada) > 1).map((p) => (
+                  {PESTANAS.filter((p) =>
+                    esFicha(jornada)
+                      ? p.id !== 'cruces' && p.id !== 'matriz'
+                      : p.id !== 'cruces' || vueltasDe(jornada) > 1,
+                  ).map((p) => (
                     <button
                       key={p.id}
                       onClick={() => setPestana(p.id)}
                       className={`shrink-0 rounded-full px-3 py-2 text-xs font-semibold ring-1 transition ${
-                        pestana === p.id
+                        pestanaActiva === p.id
                           ? 'bg-orange-600 text-white ring-orange-400/60'
                           : 'bg-white/5 text-zinc-300 ring-white/15 hover:bg-white/10'
                       }`}
@@ -222,15 +253,16 @@ export function PichangaControl({
                   ))}
                 </nav>
 
-                {pestana === 'cruces' && <PanelCruces j={jornada} />}
-                {pestana === 'matriz' && <PanelMatriz j={jornada} />}
-                {pestana === 'historial' && <PanelHistorial j={jornada} aplicar={aplicar} />}
-                {pestana === 'equipos' && <RegistroEquipos j={jornada} aplicar={aplicar} />}
-                {pestana === 'jornadas' && (
+                {pestanaActiva === 'cruces' && <PanelCruces j={jornada} />}
+                {pestanaActiva === 'matriz' && <PanelMatriz j={jornada} />}
+                {pestanaActiva === 'historial' && <PanelHistorial j={jornada} aplicar={aplicar} />}
+                {pestanaActiva === 'equipos' && <RegistroEquipos j={jornada} aplicar={aplicar} />}
+                {pestanaActiva === 'jornadas' && (
                   <PanelJornadas
                     jornadas={jornadas}
                     activa={jornada}
                     onNueva={() => crear()}
+                    onNuevaFicha={crearFicha}
                     onDemo={() => importar(jornadaDemo())}
                     onAbrir={elegir}
                     onEliminar={eliminar}
@@ -258,11 +290,13 @@ export function PichangaControl({
 function Bienvenida({
   jornadas,
   onNueva,
+  onNuevaFicha,
   onDemo,
   onAbrir,
 }: {
   jornadas: Jornada[];
   onNueva: () => void;
+  onNuevaFicha: () => void;
   onDemo: () => void;
   onAbrir: (id: string) => void;
 }) {
@@ -281,6 +315,9 @@ function Bienvenida({
           <BotonTactil tono="solido-naranja" onClick={onNueva} className="py-4">
             + Nueva jornada
           </BotonTactil>
+          <BotonTactil tono="cielo" onClick={onNuevaFicha} className="py-4">
+            📋 Ficha de partido
+          </BotonTactil>
           <BotonTactil tono="zinc" onClick={onDemo} className="py-4">
             Ver una demostración
           </BotonTactil>
@@ -292,8 +329,9 @@ function Bienvenida({
           </Link>
         </div>
         <p className="mt-2 text-[11px] text-zinc-500">
-          El simulador corre jornadas de prueba en una pantalla aparte: sirve para elegir la
-          modalidad y no se mezcla con la jornada real.
+          ¿Solo dos equipos? La <b>ficha de partido</b> lleva un partido único dividido en cuartos,
+          con el parcial de cada uno y el total. El simulador corre jornadas de prueba en una
+          pantalla aparte: sirve para elegir la modalidad y no se mezcla con la jornada real.
         </p>
       </Panel>
       {jornadas.length > 0 && (
@@ -323,6 +361,7 @@ function PanelJornadas({
   jornadas,
   activa,
   onNueva,
+  onNuevaFicha,
   onDemo,
   onAbrir,
   onEliminar,
@@ -331,6 +370,7 @@ function PanelJornadas({
   jornadas: Jornada[];
   activa: Jornada;
   onNueva: () => void;
+  onNuevaFicha: () => void;
   onDemo: () => void;
   onAbrir: (id: string) => void;
   onEliminar: (id: string) => void;
@@ -341,7 +381,10 @@ function PanelJornadas({
     <Panel titulo="Jornadas" icono="🗂">
       <div className="flex flex-wrap gap-2">
         <BotonTactil tono="solido-naranja" onClick={onNueva} className="px-3 py-2 text-xs">
-          + Nueva
+          + Nueva pichanga
+        </BotonTactil>
+        <BotonTactil tono="cielo" onClick={onNuevaFicha} className="px-3 py-2 text-xs">
+          📋 Ficha de partido
         </BotonTactil>
         <BotonTactil tono="zinc" onClick={onDemo} className="px-3 py-2 text-xs">
           Cargar demostración

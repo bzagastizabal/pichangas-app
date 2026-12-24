@@ -17,16 +17,19 @@ import {
   EQUIPOS_CON_TOPE_SEGUIDOS,
   LIMITE_PARTIDOS_SEGUIDOS,
   LIMITE_VICTORIAS,
-  MINIMO_EQUIPOS,
   MAX_DESHACER,
+  MAX_PRORROGAS,
   MAX_VUELTAS,
+  PRORROGA_SEG,
   REGLAS_POR_DEFECTO,
   COLORES_EQUIPO,
+  minimoEquipos,
   type CodigoDecision,
   type CriterioCruce,
   type ColorEquipoId,
   type Enfrentamiento,
   type Equipo,
+  type Ficha,
   type EstadisticaEquipo,
   type Instantanea,
   type Jornada,
@@ -36,11 +39,13 @@ import {
   type Modalidad,
   type MotivoFin,
   type Partido,
+  type PeriodoFicha,
   type Reglas,
   type Reloj,
   type Resultado,
   type Retorno,
   type SerieCruce,
+  type TipoPeriodo,
 } from './tipos';
 
 // ---- utilidades -----------------------------------------------------------
@@ -76,13 +81,66 @@ export function contarCruces(historial: Partido[]): Record<string, number> {
 
 /**
  * Cuantos enfrentamientos pide el formato por pareja. Solo "todos contra
- * todos" los multiplica: en las otras modalidades manda la cola y repetir un
- * cruce no es un objetivo, es un efecto.
+ * todos" y la ficha de partido los multiplican: en las otras modalidades manda
+ * la cola y repetir un cruce no es un objetivo, es un efecto.
  */
 export function vueltasDe(j: Jornada): number {
+  if (j.modalidad === 'partido') return cuartosDe(j) + prorrogasDe(j);
   if (j.modalidad !== 'todos_contra_todos') return 1;
+  return cuartosDe(j);
+}
+
+/** Periodos que pide el formato, SIN los tiempos extra. */
+export function cuartosDe(j: Jornada): number {
   const v = Math.round(j.reglas.vueltas ?? 1);
   return Math.max(1, Math.min(MAX_VUELTAS, Number.isFinite(v) ? v : 1));
+}
+
+/** Tiempos extra ya concedidos (solo la ficha de partido los usa). */
+export function prorrogasDe(j: Jornada): number {
+  if (j.modalidad !== 'partido') return 0;
+  const n = Math.round(j.reglas.prorrogas ?? 0);
+  return Math.max(0, Math.min(MAX_PRORROGAS, Number.isFinite(n) ? n : 0));
+}
+
+/** True si la jornada es una ficha de un solo partido entre dos equipos. */
+export function esFicha(j: Jornada): boolean {
+  return j.modalidad === 'partido';
+}
+
+/**
+ * Los dos equipos de la ficha: los dos primeros por orden de llegada. Si hay
+ * mas anotados (se cambio de modalidad a mitad), los demas no juegan y la
+ * pantalla lo avisa; elegir otros dos se hace reordenando la lista.
+ */
+export function equiposDeFicha(j: Jornada): [Equipo, Equipo] | null {
+  const [a, b] = [...j.equipos].sort((x, y) => x.orden - y.orden);
+  return a && b ? [a, b] : null;
+}
+
+/** Como se llaman los periodos de este formato. */
+export function tipoPeriodo(cuartos: number): TipoPeriodo {
+  if (cuartos === 4) return 'cuarto';
+  if (cuartos === 2) return 'tiempo';
+  return 'periodo';
+}
+
+/**
+ * Nombre del periodo numero `indice` (0-based). Los que pasan del formato son
+ * tiempo extra: con 4 cuartos y una prorroga, el quinto periodo es TE1.
+ */
+export function nombrePeriodo(
+  indice: number,
+  cuartos: number,
+): { corta: string; nombre: string; extra: boolean } {
+  if (indice >= cuartos) {
+    const n = indice - cuartos + 1;
+    return { corta: `TE${n}`, nombre: `Tiempo extra ${n}`, extra: true };
+  }
+  const tipo = tipoPeriodo(cuartos);
+  const inicial = tipo === 'cuarto' ? 'C' : tipo === 'tiempo' ? 'T' : 'P';
+  const palabra = tipo === 'cuarto' ? 'Cuarto' : tipo === 'tiempo' ? 'Tiempo' : 'Periodo';
+  return { corta: `${inicial}${indice + 1}`, nombre: `${palabra} ${indice + 1}`, extra: false };
 }
 
 /** True si la pareja todavia debe enfrentamientos para cerrar su cruce. */
@@ -303,10 +361,11 @@ export function crearJornada(opciones?: {
   creadaMs?: number;
 }): Jornada {
   const creadaMs = opciones?.creadaMs ?? Date.now();
+  const modalidad = opciones?.modalidad ?? 'inteligente';
   return {
     id: nuevoId(),
     slug: nuevoSlug(),
-    nombre: opciones?.nombre?.trim() || nombrePorFecha(creadaMs),
+    nombre: opciones?.nombre?.trim() || nombrePorFecha(creadaMs, modalidad === 'partido'),
     creadaMs,
     marcadorId: null,
     marcadorSlug: null,
@@ -314,7 +373,7 @@ export function crearJornada(opciones?: {
     subidaMs: 0,
     revRemota: 0,
     inicioMs: null,
-    modalidad: opciones?.modalidad ?? 'inteligente',
+    modalidad,
     reglas: { ...REGLAS_POR_DEFECTO, ...opciones?.reglas },
     esDemo: opciones?.esDemo ?? false,
     iniciada: false,
@@ -337,9 +396,10 @@ export function crearJornada(opciones?: {
   };
 }
 
-function nombrePorFecha(ms: number): string {
+function nombrePorFecha(ms: number, ficha = false): string {
   const d = new Date(ms);
-  return `Pichanga del ${d.toLocaleDateString('es-PE', { day: '2-digit', month: 'short' })}`;
+  const fecha = d.toLocaleDateString('es-PE', { day: '2-digit', month: 'short' });
+  return `${ficha ? 'Partido' : 'Pichanga'} del ${fecha}`;
 }
 
 /** Devuelve el error de validación o null si el nombre sirve. */
@@ -419,7 +479,7 @@ export function renombrarEquipo(j: Jornada, id: string, nombre: string): Jornada
 /** True si el equipo se puede quitar (no jugó y no está en cancha). */
 export function puedeQuitarEquipo(j: Jornada, id: string): boolean {
   if (!j.iniciada) return true;
-  if (j.equipos.length <= MINIMO_EQUIPOS) return false;
+  if (j.equipos.length <= minimoEquipos(j.modalidad)) return false;
   if (j.cancha && (j.cancha.localId === id || j.cancha.visitanteId === id)) return false;
   return !j.historial.some((p) => p.localId === id || p.visitanteId === id);
 }
@@ -457,7 +517,7 @@ export function renombrarJornada(j: Jornada, nombre: string): Jornada {
 }
 
 export function iniciarJornada(j: Jornada, nowMs: number): Jornada {
-  if (j.iniciada || j.equipos.length < MINIMO_EQUIPOS) return j;
+  if (j.iniciada || j.equipos.length < minimoEquipos(j.modalidad)) return j;
   const cero = Object.fromEntries(j.equipos.map((e) => [e.id, 0]));
   const base: Jornada = {
     ...j,
@@ -509,6 +569,24 @@ export function cambiarModalidad(j: Jornada, modalidad: Modalidad, nowMs: number
   const base: Jornada = { ...j, modalidad };
   if (!j.iniciada || !j.cancha || partidoEmpezado(j, nowMs)) return base;
   return recalcularCancha(base, nowMs);
+}
+
+/**
+ * Agrega un tiempo extra a la ficha. El reloj del proximo periodo pasa a durar
+ * `duracionSeg` (5 min por defecto): los periodos ya jugados guardan su propia
+ * duracion en el acta, asi que cambiarla ahora no los toca.
+ */
+export function agregarProrroga(j: Jornada, nowMs: number, duracionSeg = PRORROGA_SEG): Jornada {
+  if (!esFicha(j) || j.cerrada) return j;
+  if (prorrogasDe(j) >= MAX_PRORROGAS) return j;
+  const reglas: Reglas = {
+    ...j.reglas,
+    prorrogas: prorrogasDe(j) + 1,
+    duracionSeg: Math.max(30, Math.round(duracionSeg)),
+  };
+  const base = fijarReglas(j, reglas, nowMs);
+  // La cancha quedo vacia al cerrarse el ultimo periodo: hay que armar el extra.
+  return base.cancha ? base : conCanchaNueva(base, null, nowMs);
 }
 
 export function fijarReglas(j: Jornada, reglas: Reglas, nowMs: number): Jornada {
@@ -699,7 +777,43 @@ export function seleccionar(
   let enCancha = permanece && vivos.has(permanece) ? permanece : null;
   const r: Retorno | null = j.retorno && vivos.has(j.retorno.equipoId) ? j.retorno : null;
 
-  // --- 0. partido por cuartos "de corrido": el cruce en curso manda ---
+  // --- 0. ficha de partido: siempre los mismos dos, periodo tras periodo ---
+  // No hay cola ni rotacion que resolver: el partido es uno solo y lo unico
+  // que decide el motor es que periodo toca. Cuando se jugaron todos, no hay
+  // mas partido (y la ficha ofrece el tiempo extra si quedaron iguales).
+  if (esFicha(j)) {
+    const dos = equiposDeFicha(j);
+    if (!dos) {
+      conflictos.push('La ficha de partido necesita dos equipos anotados.');
+      return null;
+    }
+    const [a, b] = dos;
+    const cuartos = cuartosDe(j);
+    const total = vueltasDe(j);
+    const hechos = vecesEntre(cruces, a.id, b.id);
+    if (hechos >= total) {
+      conflictos.push(
+        `El partido terminó: se jugaron los ${total} periodos. Cierra la jornada para ver la ` +
+          'ficha final, o agrega un tiempo extra si quedaron iguales.',
+      );
+      return null;
+    }
+    if (j.equipos.length > 2) {
+      conflictos.push(
+        'La ficha es de dos equipos y hay ' +
+          `${j.equipos.length} anotados: juegan ${a.nombre} y ${b.nombre} (los dos primeros por ` +
+          'orden de llegada). Para cambiarlos, reordena la lista en "Equipos y reglas".',
+      );
+    }
+    const et = nombrePeriodo(hechos, cuartos);
+    reglas.push(
+      `Ficha de partido: ${a.nombre} vs ${b.nombre}, ${et.nombre.toLowerCase()} de ${total}.`,
+    );
+    if (et.extra) reglas.push('Tiempo extra: el partido terminó empatado en la suma.');
+    return arma(a.id, b.id, `${et.nombre} de ${total}`, 'cuarto');
+  }
+
+  // --- 1. partido por cuartos "de corrido": el cruce en curso manda ---
   // Mientras a la pareja le falten cuartos no se rota; el tercer equipo espera
   // a que terminen. Va ANTES del tope de la regla 7 porque los cuartos de un
   // mismo partido no son partidos seguidos.
@@ -726,7 +840,7 @@ export function seleccionar(
     }
   }
 
-  // --- 1. regla 7: con 3 equipos, nadie juega mas de 2 partidos seguidos ---
+  // --- 2. regla 7: con 3 equipos, nadie juega mas de 2 partidos seguidos ---
   const tope = topePartidosSeguidos(j.equipos.length);
   if (tope != null) {
     const topados = j.equipos
@@ -763,7 +877,7 @@ export function seleccionar(
     }
   }
 
-  // --- 2. retorno obligatorio (regla 5) ---
+  // --- 3. retorno obligatorio (regla 5) ---
   if (r) {
     const disponiblesSinEl = esperando.length + (enCancha ? 1 : 0);
     const descansoCumplido = r.descansos >= DESCANSOS_OBLIGATORIOS;
@@ -806,7 +920,7 @@ export function seleccionar(
     }
   }
 
-  // --- 3. el ganador se queda (reglas 3 y 4.D) ---
+  // --- 4. el ganador se queda (reglas 3 y 4.D) ---
   if (enCancha) {
     if (esperando.length === 0) {
       conflictos.push(
@@ -853,7 +967,7 @@ export function seleccionar(
     return arma(enCancha, x, `Entra ${nombre(x)}, el siguiente de la cola`, 'cola');
   }
 
-  // --- 4. cancha vacía: hay que armar los dos lados ---
+  // --- 5. cancha vacía: hay que armar los dos lados ---
   if (esperando.length < 2) {
     conflictos.push('Hacen falta al menos dos equipos disponibles para armar un partido.');
     return null;
@@ -1094,8 +1208,10 @@ export function registrarResultado(
   const fin = finPorRegla(j);
   const motivoFin: MotivoFin =
     opciones.motivoFin ?? (fin ? fin.motivo : restanteMs(j, nowMs) <= 0 ? 'tiempo' : 'manual');
+  // La moneda solo decide la PRIORIDAD DE INGRESO tras un empate (regla 6). En
+  // la ficha no hay cola a la que volver: un periodo empatado se anota y ya.
   const monedaId =
-    resultado === 'empate'
+    resultado === 'empate' && !esFicha(j)
       ? opciones.monedaId === visitanteId
         ? visitanteId
         : localId
@@ -1156,7 +1272,10 @@ export function registrarResultado(
     victoriasEnCancha[perdedorId] = 0;
     salen.push(perdedorId); // regla 3: el perdedor sale
     const seguidas = victoriasEnCancha[ganadorId] ?? 0;
-    const vaciarCancha = j.modalidad === 'todos_contra_todos';
+    // La ficha tambien: con dos equipos, dejar "al ganador en cancha" haria
+    // que a las dos victorias saltara la regla 4 y pidiera un descanso que no
+    // tiene con quien cumplirse.
+    const vaciarCancha = j.modalidad === 'todos_contra_todos' || esFicha(j);
     if (vaciarCancha) {
       victoriasEnCancha[ganadorId] = 0;
       salen.push(ganadorId);
@@ -1425,7 +1544,10 @@ export function liguilla(j: Jornada): Liguilla {
           : 'Van intercalados: entre cuarto y cuarto se juegan los otros cruces.')
       : '';
   const nota =
-    j.modalidad === 'todos_contra_todos'
+    j.modalidad === 'partido'
+      ? `Ficha de partido: ${vueltas} periodos de ${formatearDuracion(j.reglas.duracionSeg)} entre ` +
+        'dos equipos. No hay liguilla que completar.'
+      : j.modalidad === 'todos_contra_todos'
       ? (porFormato ||
           `Esta modalidad completa los ${crucesTotales} cruces en exactamente ${crucesTotales} partidos, sin repetir ninguno.`)
       : j.modalidad === 'tradicional'
@@ -1592,4 +1714,168 @@ export function seriesGanadas(j: Jornada): Record<string, number> {
     out[s.ganadorId] = (out[s.ganadorId] ?? 0) + 1;
   }
   return out;
+}
+
+// ---- ficha de partido (modalidad `partido`) -------------------------------
+//
+// Mismo principio que las series: la ficha NO se guarda, se deriva del
+// historial. Cada periodo es un partido del acta con su parcial, y el
+// resultado del partido sale de sumarlos. Asi, corregir un cuarto desde el
+// historial corrige el total, el ganador y el podio.
+
+function mismoCruce(p: { localId: string; visitanteId: string }, a: string, b: string): boolean {
+  return (p.localId === a && p.visitanteId === b) || (p.localId === b && p.visitanteId === a);
+}
+
+/**
+ * Puntos de los periodos YA CERRADOS del partido en cancha, orientados a los
+ * lados de la cancha. Es lo que convierte cuatro parciales en un marcador de
+ * partido: el tablero y la TV muestran `acumulado + lo que va del periodo`,
+ * que es el numero que la gente espera ver en un partido de basquet.
+ *
+ * Solo la ficha lo usa: en el triangular intercalado los cuartos de un cruce
+ * se juegan con otros partidos en medio, y ahi acumular confundiria.
+ */
+export function acumuladoFicha(j: Jornada): { local: number; visitante: number } {
+  if (!esFicha(j) || !j.cancha) return { local: 0, visitante: 0 };
+  const { localId, visitanteId } = j.cancha;
+  let local = 0;
+  let visitante = 0;
+  for (const p of j.historial) {
+    if (!p.conMarcador || !mismoCruce(p, localId, visitanteId)) continue;
+    const derecho = p.localId === localId;
+    local += derecho ? p.puntosLocal : p.puntosVisitante;
+    visitante += derecho ? p.puntosVisitante : p.puntosLocal;
+  }
+  return { local, visitante };
+}
+
+/**
+ * Que periodo de la ficha se esta jugando. Fuera de la ficha devuelve null:
+ * en las otras modalidades el partido en cancha no es parte de nada mayor.
+ */
+export function periodoEnCancha(
+  j: Jornada,
+): { indice: number; corta: string; nombre: string; extra: boolean; total: number } | null {
+  if (!esFicha(j) || !j.cancha) return null;
+  const { localId, visitanteId } = j.cancha;
+  const indice = j.historial.filter((p) => mismoCruce(p, localId, visitanteId)).length;
+  return { indice, ...nombrePeriodo(indice, cuartosDe(j)), total: vueltasDe(j) };
+}
+
+/** Marcador del PARTIDO ahora mismo: lo acumulado mas el periodo en curso. */
+export function marcadorFicha(j: Jornada): { local: number; visitante: number } {
+  const acum = acumuladoFicha(j);
+  return { local: acum.local + j.puntosLocal, visitante: acum.visitante + j.puntosVisitante };
+}
+
+/** El acta completa del partido: un periodo por fila, jugados y por jugar. */
+export function fichaDePartido(j: Jornada): Ficha | null {
+  const dos = equiposDeFicha(j);
+  if (!dos) return null;
+  const [a, b] = dos;
+  const cuartos = cuartosDe(j);
+  const prorrogas = prorrogasDe(j);
+  const jugadosDelCruce = j.historial.filter((p) => mismoCruce(p, a.id, b.id));
+  // Si alguien bajo los periodos despues de jugarlos, la ficha muestra todo lo
+  // que se jugo: esconder un cuarto del acta seria perder un resultado real.
+  const total = Math.max(cuartos + prorrogas, jugadosDelCruce.length);
+  const enCanchaAhora = Boolean(j.cancha && mismoCruce(j.cancha, a.id, b.id));
+
+  const periodos: PeriodoFicha[] = [];
+  let puntosA = 0;
+  let puntosB = 0;
+  let ganadosA = 0;
+  let ganadosB = 0;
+  let empatados = 0;
+  let conMarcador = false;
+  let duracionSeg = 0;
+  for (let i = 0; i < total; i++) {
+    const et = nombrePeriodo(i, cuartos);
+    const p = jugadosDelCruce[i];
+    if (!p) {
+      periodos.push({
+        indice: i,
+        ...et,
+        numero: null,
+        jugado: false,
+        enCurso: enCanchaAhora && i === jugadosDelCruce.length,
+        puntosA: 0,
+        puntosB: 0,
+        conMarcador: false,
+        resultado: null,
+        duracionSeg: 0,
+      });
+      continue;
+    }
+    const derecho = p.localId === a.id;
+    const pa = p.conMarcador ? (derecho ? p.puntosLocal : p.puntosVisitante) : 0;
+    const pb = p.conMarcador ? (derecho ? p.puntosVisitante : p.puntosLocal) : 0;
+    puntosA += pa;
+    puntosB += pb;
+    if (p.conMarcador) conMarcador = true;
+    duracionSeg += p.duracionSeg;
+    if (p.resultado === 'empate') empatados++;
+    else {
+      const gano = p.resultado === 'local' ? p.localId : p.visitanteId;
+      if (gano === a.id) ganadosA++;
+      else ganadosB++;
+    }
+    periodos.push({
+      indice: i,
+      ...et,
+      numero: p.numero,
+      jugado: true,
+      enCurso: false,
+      puntosA: pa,
+      puntosB: pb,
+      conMarcador: p.conMarcador,
+      resultado: p.resultado,
+      duracionSeg: p.duracionSeg,
+    });
+  }
+
+  // El ganador se decide igual que un cruce: la ficha es una serie con nombre
+  // de partido, asi que comparten la regla (y el "cae a periodos ganados"
+  // cuando no se llevo marcador).
+  const serie: SerieCruce = {
+    aId: a.id,
+    bId: b.id,
+    numeros: periodos.filter((x) => x.numero != null).map((x) => x.numero as number),
+    jugados: jugadosDelCruce.length,
+    objetivo: total,
+    puntosA,
+    puntosB,
+    ganadosA,
+    ganadosB,
+    empatados,
+    conMarcador,
+    completa: jugadosDelCruce.length >= total,
+    ganadorId: null,
+    criterio: 'puntos',
+    detalle: '',
+  };
+  decidirSerie(serie, j.reglas.criterioCruce);
+
+  return {
+    aId: a.id,
+    bId: b.id,
+    tipo: tipoPeriodo(cuartos),
+    cuartos,
+    prorrogas,
+    total,
+    periodos,
+    jugados: jugadosDelCruce.length,
+    puntosA,
+    puntosB,
+    ganadosA,
+    ganadosB,
+    empatados,
+    conMarcador,
+    completo: serie.completa,
+    ganadorId: serie.ganadorId,
+    empatado: serie.completa && serie.ganadorId == null,
+    detalle: serie.detalle,
+    duracionSeg,
+  };
 }

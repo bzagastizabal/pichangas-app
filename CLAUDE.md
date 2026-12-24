@@ -188,16 +188,17 @@ decide si la pichanga se realiza o se cancela.)
     equipos nadie juega más de 2 partidos seguidos**. La 7 no es la 4 con otro nombre: con 3
     equipos un empate devuelve a la cancha a uno de los que empataron (solo queda uno esperando),
     así que podría jugar tres corridos aunque formalmente "salió". Con 4+ la cola lo evita sola.
-  - **Mínimo 3 equipos** para iniciar (`MINIMO_EQUIPOS`), y se pueden **agregar equipos con la
-    jornada en curso** (llegan tarde todos los domingos): entran al final de la cola y, por tener
+  - **Mínimo 3 equipos** para iniciar (`MINIMO_EQUIPOS`; la ficha de partido pide 2,
+    `minimoEquipos(modalidad)`), y se pueden **agregar equipos con la jornada en curso** (llegan tarde todos los domingos): entran al final de la cola y, por tener
     menos partidos jugados, el motor los hace entrar enseguida.
   - **Marcador OPCIONAL**: `reglas.llevarMarcador` apaga los botones de puntos, y cada partido
     guarda `conMarcador` para que el historial distinga "11–7" de "sin marcador" en vez de
     mentir un 0-0. Sin marcador no existen los cierres por 11 puntos ni por 6-0.
-  - **Tres modalidades**: `tradicional` (cola pura, repetidos permitidos), `todos_contra_todos`
+  - **Cuatro modalidades**: `tradicional` (cola pura, repetidos permitidos), `todos_contra_todos`
     (la cancha se vacía cada partido; completa la liguilla en exactamente n(n-1)/2 partidos sin
-    repetir) y `inteligente` (el ganador se queda MIENTRAS le queden cruces nuevos; si ya jugó
-    contra todos los que esperan, sale para abrir un cruce pendiente).
+    repetir), `inteligente` (el ganador se queda MIENTRAS le queden cruces nuevos; si ya jugó
+    contra todos los que esperan, sale para abrir un cruce pendiente) y `partido` (la ficha: dos
+    equipos, un partido por cuartos, sin rotación).
   - **Prioridad de selección**: retorno obligatorio → no repetir cruces mientras haya pendientes
     → el que no acaba de jugar → menos partidos jugados → más tiempo esperando → orden de
     llegada. Cada propuesta viaja con `codigo`, `motivo`, `reglas[]` y `conflictos[]`: cuando dos
@@ -386,6 +387,45 @@ decide si la pichanga se realiza o se cancela.)
     - Probado en `npm run probar:rotacion` (bloque 7): 3×4 cierra en 12 enfrentamientos exactos
       con 4 por pareja y tope de seguidos 2; de corrido sale en 3 bloques de 4 sin reabrir
       cruces; los dos criterios deciden distinto el 54-37; una vuelta se comporta como antes.
+  - **Ficha de partido: dos equipos, un partido** (modalidad `partido`, `MINIMO_FICHA = 2`). Las
+    tres modalidades anteriores reparten CANCHA entre varios equipos; cuando solo hay dos no hay
+    nada que repartir y lo que se necesita es el acta: cuántos puntos hizo cada uno en cada
+    cuarto. Por eso es una modalidad y no una pantalla aparte — reusa el reloj, los avisos, la
+    proyección a la TV, el enlace público y la corrección del acta.
+    - **El partido se parte en PERIODOS** (`reglas.vueltas`, atajos 4×10 FIBA, 4×8 del club,
+      2×20 y 1×20). Cada periodo es un `Partido` del historial con su parcial; el resultado del
+      partido es la suma. `nombrePeriodo()` los llama C1…C4 con cuatro, T1/T2 con dos y P1…Pn con
+      cualquier otro número, porque "cuarto 3 de 2" no existe.
+    - **El marcador grande es el TOTAL del partido**, no el parcial del cuarto: `acumuladoFicha`
+      suma los periodos cerrados y el tablero muestra `acumulado + lo que va del periodo`, con el
+      parcial en chico debajo (`C2: 4`). Eso **también viaja a la TV**: `marcadorFicha` es lo que
+      el espejo empuja al marcador, y lo que llega de vuelta (alguien anotó desde el panel o
+      desde el link de operador) se le RESTA el acumulado para dejar el parcial. Sin esto la
+      pantalla grande mostraría "5-4" en el tercer cuarto de un 32-28, que es el número que nadie
+      quiere ver. Fuera de la ficha `acumuladoFicha` devuelve cero y todo queda como estaba.
+    - **El ganador del periodo lo dicen los puntos**: con marcador hay UN botón, "Cerrar el
+      cuarto 2 · 12 – 9", en vez de preguntar quién ganó. Un periodo empatado se anota y ya: en
+      la ficha no hay cola a la que volver, así que **no se lanza la moneda** (la regla 6 decide
+      prioridad de ingreso, y aquí no hay ingreso que ordenar).
+    - **Tiempo extra** (`reglas.prorrogas`, `agregarProrroga`): si terminan iguales, la ficha
+      ofrece un periodo de 5 min. Va en un campo APARTE de `vueltas` para que la ficha siga
+      sabiendo cuál era el formato — con 4 cuartos y una prórroga, el quinto periodo se llama TE1
+      y no "cuarto 5". Cambiar la duración para el extra no toca los periodos ya jugados: cada
+      `Partido` guarda la suya.
+    - La ficha se DERIVA del historial (`fichaDePartido`), igual que las series: corregir un
+      cuarto desde ✏️ recalcula el total, el ganador y el podio. Los lados no rotan (local es
+      siempre el primero de la lista) y, como la cancha se vacía entre periodos, la regla 4 no
+      llega a pedir un descanso que con dos equipos no tiene con quién cumplirse.
+    - Dónde se ve: `<PanelFicha/>` (tabla C1…C4 + total, con la columna del periodo en curso en
+      vivo) en el tablero y en el enlace público, `<ResumenFicha/>` al cerrar en vez del podio, y
+      el historial etiqueta cada partido con su periodo en lugar de "3ª vez". Se esconden cola,
+      liguilla, siguiente enfrentamiento y matriz: con dos equipos no dicen nada. El simulador
+      tampoco la ofrece (no hay rotación que medir).
+    - Probado en `npm run probar:rotacion` (bloque 8): 4 cuartos exactos y después no se arma
+      otro, el empate 50-50 abre el TE1 de 5 min sin tocar lo jugado, los dos criterios deciden
+      distinto el 54-37, corregir el acta recalcula el total y la cuenta de la TV cuadra en los
+      dos sentidos. En navegador real: crear la ficha desde la bienvenida, cerrar los cuatro
+      cuartos, ver el acumulado y conceder el tiempo extra.
   - **Corregir el acta** (`editarPartido` / `quitarPartido` + ✏️ en el historial): se puede
     reescribir el marcador de un partido ya jugado, cambiar el ganador de uno registrado sin
     marcador y quitar del acta el doble toque en "Ganó X". Dos reglas:

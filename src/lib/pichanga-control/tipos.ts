@@ -17,14 +17,22 @@
 //      partidos corridos aunque formalmente "salio". Con 4 o mas equipos la
 //      cola es larga y el caso no existe, por eso el tope solo aplica con 3.
 
-export type Modalidad = 'tradicional' | 'todos_contra_todos' | 'inteligente';
+// Van arriba del catalogo porque MODALIDADES las usa al inicializarse.
+export const MINIMO_EQUIPOS = 3; // con 2 no hay rotacion posible
+export const MINIMO_FICHA = 2; // la ficha de partido es justamente de dos
+
+export type Modalidad = 'tradicional' | 'todos_contra_todos' | 'inteligente' | 'partido';
 
 export const MODALIDADES: {
   id: Modalidad;
   nombre: string;
   resumen: string;
   detalle: string;
-  garantizaLiguilla: boolean;
+  // null = la liguilla no aplica (la ficha de partido tiene un solo cruce, asi
+  // que prometer o negar "todos contra todos" no dice nada).
+  garantizaLiguilla: boolean | null;
+  // Equipos que necesita para arrancar.
+  minimo: number;
 }[] = [
   {
     id: 'tradicional',
@@ -35,6 +43,7 @@ export const MODALIDADES: {
       'Dos victorias seguidas obligan a descansar un partido. Los enfrentamientos ' +
       'repetidos están permitidos: NO busca completar la liguilla.',
     garantizaLiguilla: false,
+    minimo: MINIMO_EQUIPOS,
   },
   {
     id: 'todos_contra_todos',
@@ -46,6 +55,7 @@ export const MODALIDADES: {
       'los cruces únicos sin repetir ninguno. Es la única modalidad que admite ' +
       'varios enfrentamientos por pareja (el triangular de 4 × 8 min).',
     garantizaLiguilla: true,
+    minimo: MINIMO_EQUIPOS,
   },
   {
     id: 'inteligente',
@@ -56,14 +66,32 @@ export const MODALIDADES: {
       'jugó contra todos los que esperan, sale para abrir un cruce pendiente. ' +
       'Respeta el descanso y el retorno obligatorio tras dos victorias.',
     garantizaLiguilla: false,
+    minimo: MINIMO_EQUIPOS,
+  },
+  {
+    id: 'partido',
+    nombre: 'Ficha de partido',
+    resumen: 'Un solo partido entre 2 equipos, dividido en periodos',
+    detalle:
+      'Dos equipos y nada de rotacion: no hay cola, ni descansos, ni cruces que ' +
+      'completar. El partido se parte en los periodos que elijas (4 × 10 min, ' +
+      '4 × 8, 2 × 20) y el marcador de cada uno se suma al total; la ficha ' +
+      'guarda el parcial de cada periodo y decide el partido con la suma. Si ' +
+      'terminan iguales se agrega tiempo extra.',
+    garantizaLiguilla: null,
+    minimo: MINIMO_FICHA,
   },
 ];
 
 export const LIMITE_VICTORIAS = 2; // regla 4: dos seguidas y sales
 export const DESCANSOS_OBLIGATORIOS = 1; // regla 5: descansa un partido
-export const MINIMO_EQUIPOS = 3; // con 2 no hay rotacion posible
 export const EQUIPOS_CON_TOPE_SEGUIDOS = 3; // la regla 7 aplica solo con 3
 export const LIMITE_PARTIDOS_SEGUIDOS = 2; // regla 7: tope de partidos corridos
+
+/** Equipos que necesita cada modalidad para iniciar. */
+export function minimoEquipos(modalidad: Modalidad): number {
+  return modalidad === 'partido' ? MINIMO_FICHA : MINIMO_EQUIPOS;
+}
 
 export type Equipo = {
   id: string;
@@ -138,6 +166,8 @@ export const CRITERIOS_CRUCE: { id: CriterioCruce; nombre: string; detalle: stri
 ];
 
 export const MAX_VUELTAS = 8;
+export const MAX_PRORROGAS = 6; // tiempos extra que se pueden agregar a una ficha
+export const PRORROGA_SEG = 300; // 5 min, el extra de siempre
 
 export type Reglas = {
   duracionSeg: number; // 300 = 5 min corridos
@@ -162,6 +192,10 @@ export type Reglas = {
   // Apaga los cierres por puntos y por 6-0: se juega el tiempo completo. En un
   // partido por cuartos el cierre a los 11 cortaria el cuarto por la mitad.
   jugarAlTiempo: boolean;
+  // Tiempos extra ya concedidos en la ficha de partido. Va aparte de `vueltas`
+  // para que la ficha siga sabiendo cual era el formato: con 4 cuartos y una
+  // prorroga, el quinto periodo se llama TE1 y no "cuarto 5".
+  prorrogas: number;
 };
 
 export const REGLAS_POR_DEFECTO: Reglas = {
@@ -174,6 +208,7 @@ export const REGLAS_POR_DEFECTO: Reglas = {
   criterioCruce: 'puntos',
   cruceSeguido: false,
   jugarAlTiempo: false,
+  prorrogas: 0,
 };
 
 // Atajo del formato que juega el club: triangular de 4 enfrentamientos de 8
@@ -188,7 +223,42 @@ export const REGLAS_TRIANGULAR: Reglas = {
   criterioCruce: 'puntos',
   cruceSeguido: false,
   jugarAlTiempo: true,
+  prorrogas: 0,
 };
+
+// Formatos de la ficha de partido. El marcador es obligatorio (una ficha sin
+// puntos no es una ficha) y se juega al tiempo: cortar un cuarto a los 11
+// puntos dejaria el partido decidido por un periodo suelto.
+export type FormatoFicha = {
+  id: string;
+  nombre: string;
+  detalle: string;
+  cuartos: number;
+  minutos: number;
+};
+
+export const FORMATOS_FICHA: FormatoFicha[] = [
+  { id: 'fiba', nombre: '4 × 10 min', detalle: 'Partido FIBA completo', cuartos: 4, minutos: 10 },
+  { id: 'club', nombre: '4 × 8 min', detalle: 'El que juega el club', cuartos: 4, minutos: 8 },
+  { id: 'mitades', nombre: '2 × 20 min', detalle: 'Dos tiempos corridos', cuartos: 2, minutos: 20 },
+  { id: 'corrido', nombre: '1 × 20 min', detalle: 'Un solo periodo', cuartos: 1, minutos: 20 },
+];
+
+export function reglasFicha(cuartos: number, minutos: number, base?: Reglas): Reglas {
+  return {
+    ...(base ?? REGLAS_POR_DEFECTO),
+    duracionSeg: Math.round(minutos * 60),
+    pausaSeg: 120, // descanso entre periodos, solo para la estimacion
+    llevarMarcador: true,
+    vueltas: Math.max(1, Math.min(MAX_VUELTAS, Math.round(cuartos))),
+    criterioCruce: 'puntos',
+    cruceSeguido: true,
+    jugarAlTiempo: true,
+    prorrogas: 0,
+  };
+}
+
+export const REGLAS_FICHA: Reglas = reglasFicha(4, 10);
 
 export type Resultado = 'local' | 'visitante' | 'empate';
 export type Lado = 'local' | 'visitante';
@@ -358,4 +428,50 @@ export type SerieCruce = {
   ganadorId: string | null; // null = empatado o todavia sin decidir
   criterio: CriterioCruce; // con cual se decidio (puede caer a enfrentamientos)
   detalle: string; // por que gana quien gana, para el chip del tablero
+};
+
+
+// ---- ficha de partido (modalidad `partido`) -------------------------------
+//
+// La ficha es el acta de UN partido entre dos equipos: cada periodo guarda su
+// parcial y el partido se decide con la suma. Igual que las series, se DERIVA
+// del historial, asi que corregir un periodo en el acta corrige el total.
+
+export type TipoPeriodo = 'cuarto' | 'tiempo' | 'periodo';
+
+export type PeriodoFicha = {
+  indice: number; // 0-based sobre el total (cuartos + prorrogas)
+  corta: string; // C1, T2, TE1 — para la cabecera de la tabla
+  nombre: string; // Cuarto 1, Tiempo extra 2
+  extra: boolean; // es tiempo extra
+  numero: number | null; // numero del partido en el acta (null = sin jugar)
+  jugado: boolean;
+  enCurso: boolean; // es el periodo que esta en cancha ahora
+  puntosA: number;
+  puntosB: number;
+  conMarcador: boolean;
+  resultado: Resultado | null;
+  duracionSeg: number;
+};
+
+export type Ficha = {
+  aId: string; // local de la ficha (orden de llegada); los lados no rotan
+  bId: string;
+  tipo: TipoPeriodo;
+  cuartos: number; // periodos del formato, sin contar prorrogas
+  prorrogas: number;
+  total: number; // cuartos + prorrogas
+  periodos: PeriodoFicha[];
+  jugados: number;
+  puntosA: number;
+  puntosB: number;
+  ganadosA: number; // periodos ganados (el parcial de cada uno)
+  ganadosB: number;
+  empatados: number;
+  conMarcador: boolean;
+  completo: boolean; // ya se jugaron todos los periodos
+  ganadorId: string | null; // null = empatado o sin terminar
+  empatado: boolean; // terminado y sin ganador: toca tiempo extra
+  detalle: string;
+  duracionSeg: number; // tiempo efectivamente jugado
 };

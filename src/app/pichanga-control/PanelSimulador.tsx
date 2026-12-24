@@ -111,7 +111,9 @@ export function PanelSimulador({
           <BotonTactil tono="solido-naranja" onClick={comparar}>
             Comparar las 3 modalidades
           </BotonTactil>
-          {MODALIDADES.map((m) => (
+          {/* La ficha de partido no entra: no hay rotación que medir (dos
+              equipos, un partido) y el simulador compara justamente eso. */}
+          {MODALIDADES.filter((m) => m.id !== 'partido').map((m) => (
             <BotonTactil key={m.id} tono="zinc" onClick={() => unaJornada(m.id)}>
               Simular: {m.nombre}
             </BotonTactil>

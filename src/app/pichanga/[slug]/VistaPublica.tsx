@@ -8,8 +8,11 @@ import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
 import {
   colorDe,
+  esFicha,
   formatearReloj,
+  marcadorFicha,
   nombreDe,
+  periodoEnCancha,
   restanteMs,
   vueltasDe,
 } from '@/lib/pichanga-control/motor';
@@ -27,6 +30,7 @@ import {
   PanelLiguilla,
   PanelSiguiente,
 } from '@/app/pichanga-control/PanelesRotacion';
+import { PanelFicha } from '@/app/pichanga-control/FichaPartido';
 import { Chip, Panel, plural } from '@/app/pichanga-control/piezas';
 import { useAhora } from '@/app/pichanga-control/usePichanga';
 
@@ -84,23 +88,30 @@ export function VistaPublica({ inicial }: { inicial: Jornada }) {
       <main className="mx-auto max-w-6xl space-y-4 px-4 py-4">
         <PartidoEnVivo j={j} ahora={ahora} />
 
-        <div className="grid gap-4 lg:grid-cols-3">
-          <PanelSiguiente j={j} ahora={ahora} />
-          <PanelCola j={j} ahora={ahora} />
-          <PanelLiguilla j={j} />
-        </div>
+        {esFicha(j) ? (
+          <PanelFicha j={j} />
+        ) : (
+          <div className="grid gap-4 lg:grid-cols-3">
+            <PanelSiguiente j={j} ahora={ahora} />
+            <PanelCola j={j} ahora={ahora} />
+            <PanelLiguilla j={j} />
+          </div>
+        )}
 
         {j.cerrada && <ResumenJornada j={j} ahora={ahora} />}
 
-        {vueltasDe(j) > 1 && <PanelCruces j={j} />}
+        {!esFicha(j) && vueltasDe(j) > 1 && <PanelCruces j={j} />}
 
         <PanelEstadisticas j={j} ahora={ahora} />
 
         <nav className="flex gap-1.5">
-          {([
-            { id: 'historial', texto: '📜 Historial' },
-            { id: 'matriz', texto: '🔢 Matriz' },
-          ] as const).map((p) => (
+          {(esFicha(j)
+            ? ([{ id: 'historial', texto: '📜 Historial' }] as const)
+            : ([
+                { id: 'historial', texto: '📜 Historial' },
+                { id: 'matriz', texto: '🔢 Matriz' },
+              ] as const)
+          ).map((p) => (
             <button
               key={p.id}
               onClick={() => setPestana(p.id)}
@@ -115,7 +126,7 @@ export function VistaPublica({ inicial }: { inicial: Jornada }) {
           ))}
         </nav>
 
-        {pestana === 'matriz' ? <PanelMatriz j={j} /> : <PanelHistorial j={j} />}
+        {pestana === 'matriz' && !esFicha(j) ? <PanelMatriz j={j} /> : <PanelHistorial j={j} />}
       </main>
 
       <footer className="mx-auto max-w-6xl space-y-1 px-4 pb-10 text-center text-[11px] text-zinc-600">
@@ -144,8 +155,24 @@ function PartidoEnVivo({ j, ahora }: { j: Jornada; ahora: number }) {
   // tiempo exacto al segundo vive en el marcador enlazado (/marcador/<slug>).
   const restante = Math.min(j.reglas.duracionSeg * 1000, restanteMs(j, ahora));
   const conMarcador = j.reglas.llevarMarcador;
+  // En la ficha el numero grande es el total del partido, igual que en el
+  // tablero del organizador: el parcial del periodo vive en la ficha.
+  const periodo = periodoEnCancha(j);
+  const total = periodo ? marcadorFicha(j) : null;
   return (
-    <Panel titulo={`Partido ${j.historial.length + 1}`} icono="🏀" extra={<Chip tono="zinc">{cancha.motivo}</Chip>}>
+    <Panel
+      titulo={periodo ? `${periodo.nombre} de ${periodo.total}` : `Partido ${j.historial.length + 1}`}
+      icono="🏀"
+      extra={
+        periodo ? (
+          <Chip tono={periodo.extra ? 'violeta' : 'cielo'}>
+            📋 {periodo.corta} de {periodo.total}
+          </Chip>
+        ) : (
+          <Chip tono="zinc">{cancha.motivo}</Chip>
+        )
+      }
+    >
       <div className="grid items-center gap-3 sm:grid-cols-[1fr_auto_1fr]">
         <div className="order-first flex flex-col items-center sm:order-none sm:col-start-2 sm:row-start-1">
           <p
@@ -162,14 +189,16 @@ function PartidoEnVivo({ j, ahora }: { j: Jornada; ahora: number }) {
         <Equipo
           nombre={nombreDe(j, cancha.localId)}
           color={colorDe(j, cancha.localId)}
-          puntos={j.puntosLocal}
+          puntos={total ? total.local : j.puntosLocal}
+          parcial={periodo ? { puntos: j.puntosLocal, etiqueta: periodo.corta } : null}
           conMarcador={conMarcador}
           className="sm:col-start-1 sm:row-start-1"
         />
         <Equipo
           nombre={nombreDe(j, cancha.visitanteId)}
           color={colorDe(j, cancha.visitanteId)}
-          puntos={j.puntosVisitante}
+          puntos={total ? total.visitante : j.puntosVisitante}
+          parcial={periodo ? { puntos: j.puntosVisitante, etiqueta: periodo.corta } : null}
           conMarcador={conMarcador}
           className="sm:col-start-3 sm:row-start-1"
         />
@@ -182,12 +211,14 @@ function Equipo({
   nombre,
   color,
   puntos,
+  parcial,
   conMarcador,
   className,
 }: {
   nombre: string;
   color: string;
   puntos: number;
+  parcial?: { puntos: number; etiqueta: string } | null;
   conMarcador: boolean;
   className?: string;
 }) {
@@ -203,6 +234,11 @@ function Equipo({
       {conMarcador && (
         <p className="font-[family-name:var(--font-orbitron)] text-4xl font-black tabular-nums text-white sm:text-5xl">
           {puntos}
+        </p>
+      )}
+      {conMarcador && parcial && (
+        <p className="text-[11px] uppercase tracking-wide text-amber-300/90">
+          {parcial.etiqueta}: <b className="tabular-nums">{parcial.puntos}</b>
         </p>
       )}
     </div>
