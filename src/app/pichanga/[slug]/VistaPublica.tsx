@@ -18,6 +18,7 @@ import {
 } from '@/lib/pichanga-control/motor';
 import { aJornada, type FilaJornada } from '@/lib/pichanga-control/remoto';
 import { colorEquipo, MODALIDADES, type Jornada } from '@/lib/pichanga-control/tipos';
+import { enBonus } from '@/lib/types';
 import {
   PanelCruces,
   PanelEstadisticas,
@@ -192,6 +193,7 @@ function PartidoEnVivo({ j, ahora }: { j: Jornada; ahora: number }) {
           puntos={total ? total.local : j.puntosLocal}
           parcial={periodo ? { puntos: j.puntosLocal, etiqueta: periodo.corta } : null}
           conMarcador={conMarcador}
+          faltas={j.reglas.llevarFaltas ? j.faltasLocal : null}
           className="sm:col-start-1 sm:row-start-1"
         />
         <Equipo
@@ -200,6 +202,7 @@ function PartidoEnVivo({ j, ahora }: { j: Jornada; ahora: number }) {
           puntos={total ? total.visitante : j.puntosVisitante}
           parcial={periodo ? { puntos: j.puntosVisitante, etiqueta: periodo.corta } : null}
           conMarcador={conMarcador}
+          faltas={j.reglas.llevarFaltas ? j.faltasVisitante : null}
           className="sm:col-start-3 sm:row-start-1"
         />
       </div>
@@ -213,6 +216,7 @@ function Equipo({
   puntos,
   parcial,
   conMarcador,
+  faltas,
   className,
 }: {
   nombre: string;
@@ -220,6 +224,8 @@ function Equipo({
   puntos: number;
   parcial?: { puntos: number; etiqueta: string } | null;
   conMarcador: boolean;
+  // Faltas de equipo del periodo en curso. null = la jornada no las lleva.
+  faltas?: number | null;
   className?: string;
 }) {
   const c = colorEquipo(color);
@@ -239,6 +245,16 @@ function Equipo({
       {conMarcador && parcial && (
         <p className="text-[11px] uppercase tracking-wide text-amber-300/90">
           {parcial.etiqueta}: <b className="tabular-nums">{parcial.puntos}</b>
+        </p>
+      )}
+      {faltas != null && (
+        <p
+          className={`mt-1 text-[11px] uppercase tracking-wide ${
+            enBonus(faltas) ? 'font-bold text-red-300' : 'text-zinc-400'
+          }`}
+        >
+          Faltas: <b className="tabular-nums">{faltas}</b>
+          {enBonus(faltas) && ' · bonus'}
         </p>
       )}
     </div>

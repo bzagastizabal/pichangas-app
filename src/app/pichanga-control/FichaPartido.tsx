@@ -13,6 +13,7 @@ import {
   agregarProrroga,
 } from '@/lib/pichanga-control/motor';
 import { colorEquipo, MAX_PRORROGAS, PRORROGA_SEG, type Jornada } from '@/lib/pichanga-control/tipos';
+import { enBonus, FALTAS_BONUS } from '@/lib/types';
 import { BotonTactil, Chip, Panel, PuntoColor } from './piezas';
 
 export function PanelFicha({
@@ -37,6 +38,11 @@ export function PanelFicha({
   // marcador del partido, no la suma de los cuartos cerrados.
   const totalA = ficha.puntosA + vivoA;
   const totalB = ficha.puntosB + vivoB;
+  // Faltas de equipo del periodo abierto, orientadas a los lados de la ficha.
+  const faltasVivoA =
+    enCurso && j.cancha ? (j.cancha.localId === ficha.aId ? j.faltasLocal : j.faltasVisitante) : 0;
+  const faltasVivoB =
+    enCurso && j.cancha ? (j.cancha.localId === ficha.aId ? j.faltasVisitante : j.faltasLocal) : 0;
 
   const ca = colorEquipo(colorDe(j, ficha.aId));
   const cb = colorEquipo(colorDe(j, ficha.bId));
@@ -110,8 +116,43 @@ export function PanelFicha({
               ganando={totalB > totalA}
             />
           </tbody>
+          {/* Las faltas de equipo van en su propio cuerpo: son otra cuenta, se
+              reinician con cada periodo y no se suman al marcador. */}
+          {ficha.conFaltas && (
+            <tbody className="tabular-nums">
+              <FilaFaltas
+                color={colorDe(j, ficha.aId)}
+                nombre={nombreDe(j, ficha.aId)}
+                periodos={ficha.periodos.map((p) => ({
+                  indice: p.indice,
+                  enCurso: p.enCurso,
+                  jugado: p.jugado,
+                  faltas: p.enCurso ? faltasVivoA : p.faltasA,
+                }))}
+                total={ficha.faltasA + faltasVivoA}
+              />
+              <FilaFaltas
+                color={colorDe(j, ficha.bId)}
+                nombre={nombreDe(j, ficha.bId)}
+                periodos={ficha.periodos.map((p) => ({
+                  indice: p.indice,
+                  enCurso: p.enCurso,
+                  jugado: p.jugado,
+                  faltas: p.enCurso ? faltasVivoB : p.faltasB,
+                }))}
+                total={ficha.faltasB + faltasVivoB}
+              />
+            </tbody>
+          )}
         </table>
       </div>
+
+      {ficha.conFaltas && (
+        <p className="mt-2 text-[11px] leading-relaxed text-zinc-500">
+          Faltas de equipo por {ficha.tipo}: vuelven a cero en cada uno y a la{' '}
+          {FALTAS_BONUS}ª el rival tira libres.
+        </p>
+      )}
 
       <p className="mt-3 text-[11px] leading-relaxed text-zinc-400">
         {ficha.jugados === 0
@@ -214,6 +255,56 @@ function FilaFicha({
 }
 
 /**
+ * Faltas de equipo de un equipo, periodo por periodo. Se pinta en rojo el
+ * periodo en el que llego al bonus: eso es lo que se mira en el acta despues,
+ * cuando alguien pregunta por que tiraron tantos libres en el ultimo cuarto.
+ */
+function FilaFaltas({
+  color,
+  nombre,
+  periodos,
+  total,
+}: {
+  color: string;
+  nombre: string;
+  periodos: { indice: number; enCurso: boolean; jugado: boolean; faltas: number }[];
+  total: number;
+}) {
+  return (
+    <tr className="border-t border-white/5 text-[11px] text-zinc-400">
+      <td className="py-1.5 pr-2 text-left">
+        <span className="flex items-center gap-1.5">
+          <PuntoColor color={color} tam="chico" />
+          <span className="font-sans uppercase tracking-wide" title={`Faltas de ${nombre}`}>
+            Faltas{' '}
+            {/* En pantalla ancha el nombre despeja de quién es la fila; en el
+                celular manda el punto del chaleco, que es como se los nombra. */}
+            <span className="hidden normal-case text-zinc-500 sm:inline">{nombre}</span>
+          </span>
+        </span>
+      </td>
+      {periodos.map((p) => (
+        <td
+          key={p.indice}
+          className={`px-1.5 py-1.5 ${
+            enBonus(p.faltas)
+              ? 'font-bold text-red-300'
+              : p.enCurso
+                ? 'text-amber-200/80'
+                : !p.jugado
+                  ? 'text-zinc-600'
+                  : ''
+          }`}
+        >
+          {p.jugado || p.enCurso ? p.faltas : '·'}
+        </td>
+      ))}
+      <td className="pl-2 font-semibold text-zinc-300">{total}</td>
+    </tr>
+  );
+}
+
+/**
  * Resumen de cierre de una ficha. El podio de la pichanga no sirve aquí: con
  * dos equipos y un partido, "ordenar por victorias" es decir dos veces el
  * mismo resultado, y contar los cuartos como partidos jugados miente.
@@ -253,7 +344,11 @@ export function ResumenFicha({ j, ahora }: { j: Jornada; ahora: number }) {
           <>🤝 Empate · {ficha.detalle}</>
         )}
       </p>
-      <div className="mt-3 grid gap-2 sm:grid-cols-3">
+      <div
+        className={`mt-3 grid gap-2 ${
+          ficha.conFaltas ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'
+        }`}
+      >
         <Dato
           etiqueta={palabra[0].toUpperCase() + palabra.slice(1)}
           valor={`${ficha.jugados}/${ficha.total}`}
@@ -273,6 +368,13 @@ export function ResumenFicha({ j, ahora }: { j: Jornada; ahora: number }) {
           valor={formatearDuracion(total)}
           nota={`${formatearDuracion(ficha.duracionSeg)} de juego`}
         />
+        {ficha.conFaltas && (
+          <Dato
+            etiqueta="Faltas de equipo"
+            valor={`${ficha.faltasA}-${ficha.faltasB}`}
+            nota={`sumadas de los ${ficha.jugados} ${palabra}`}
+          />
+        )}
       </div>
       {!ficha.conMarcador && (
         <p className="mt-2 text-[11px] text-zinc-500">

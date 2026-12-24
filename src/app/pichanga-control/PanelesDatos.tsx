@@ -214,6 +214,9 @@ export function PanelEstadisticas({ j, ahora }: { j: Jornada; ahora: number }) {
   const stats = estadisticas(j, ahora);
   const conMarcador = j.historial.some((p) => p.conMarcador);
   const ficha = esFicha(j);
+  // La columna de faltas aparece si se están contando o si el acta ya trae
+  // alguna: una jornada vieja sin faltas no gana una columna de ceros.
+  const conFaltas = j.reglas.llevarFaltas || stats.some((s) => s.faltas > 0);
   const lista = porVictorias
     ? [...stats].sort(
         (a, b) =>
@@ -251,6 +254,11 @@ export function PanelEstadisticas({ j, ahora }: { j: Jornada; ahora: number }) {
                   Puntos
                 </th>
               )}
+              {conFaltas && (
+                <th className="px-1 text-center" title="Faltas de equipo sumadas del acta">
+                  Faltas
+                </th>
+              )}
               <th className="px-1 text-center" title="Tiempo en cancha">Cancha</th>
               {/* Esperar, entrar y los cruces que faltan son cosas de la
                   rotación: en una ficha de dos equipos no existen. */}
@@ -258,7 +266,9 @@ export function PanelEstadisticas({ j, ahora }: { j: Jornada; ahora: number }) {
                 <>
                   <th className="px-1 text-center" title="Tiempo esperando">Espera</th>
                   <th className="px-1 text-center" title="Veces que entró a la cancha">Entradas</th>
-                  <th className="px-1 text-center" title="Cruces que le faltan">Faltan</th>
+                  {/* Se llamaba "Faltan": al lado de las faltas de equipo
+                      eran dos cosas distintas con el mismo nombre. */}
+                  <th className="px-1 text-center" title="Cruces que le faltan">Cruces</th>
                 </>
               )}
             </tr>
@@ -294,6 +304,11 @@ export function PanelEstadisticas({ j, ahora }: { j: Jornada; ahora: number }) {
                 {conMarcador && (
                   <td className="px-1 text-center text-zinc-300">
                     {s.puntosFavor}–{s.puntosContra}
+                  </td>
+                )}
+                {conFaltas && (
+                  <td className="px-1 text-center text-zinc-400">
+                    {s.faltas > 0 ? s.faltas : <span className="text-zinc-600">—</span>}
                   </td>
                 )}
                 <td className="px-1 text-center text-zinc-400">
@@ -420,6 +435,11 @@ export function PanelHistorial({
                   <span>· {MOTIVO[p.motivoFin]}</span>
                   {p.duracionSeg > 0 && <span>· {formatearDuracion(p.duracionSeg)}</span>}
                   {!p.conMarcador && <span>· sin marcador</span>}
+                  {((p.faltasLocal ?? 0) > 0 || (p.faltasVisitante ?? 0) > 0) && (
+                    <span title="Faltas de equipo cometidas en este periodo">
+                      · faltas {p.faltasLocal ?? 0}-{p.faltasVisitante ?? 0}
+                    </span>
+                  )}
                   {p.obligatorio && <Chip tono="violeta">🔁 Retorno</Chip>}
                   {/* En la ficha los partidos del acta son los periodos de UNO
                       solo: "3ª vez" diría que se repitió un cruce que en
@@ -494,6 +514,8 @@ function EditorPartido({
   onGuardar: (cambios: {
     puntosLocal: number;
     puntosVisitante: number;
+    faltasLocal: number;
+    faltasVisitante: number;
     conMarcador: boolean;
     resultado: Resultado;
   }) => void;
@@ -502,12 +524,20 @@ function EditorPartido({
   const [conMarcador, setConMarcador] = useState(p.conMarcador);
   const [local, setLocal] = useState(String(p.puntosLocal));
   const [visitante, setVisitante] = useState(String(p.puntosVisitante));
+  const [faltasL, setFaltasL] = useState(String(p.faltasLocal ?? 0));
+  const [faltasV, setFaltasV] = useState(String(p.faltasVisitante ?? 0));
   const [ganador, setGanador] = useState<Resultado>(p.resultado);
   const [confirmar, setConfirmar] = useState(false);
 
   const nl = Math.max(0, parseInt(local, 10) || 0);
   const nv = Math.max(0, parseInt(visitante, 10) || 0);
+  const fl = Math.max(0, parseInt(faltasL, 10) || 0);
+  const fv = Math.max(0, parseInt(faltasV, 10) || 0);
   const resultado = conMarcador ? resultadoDePuntos(nl, nv) : ganador;
+  // Las faltas se editan si la jornada las lleva o si este partido ya traía
+  // alguna anotada (se apagó la regla después de contarlas).
+  const conFaltas =
+    j.reglas.llevarFaltas || (p.faltasLocal ?? 0) > 0 || (p.faltasVisitante ?? 0) > 0;
   const nombreLocal = nombreDe(j, p.localId);
   const nombreVisitante = nombreDe(j, p.visitanteId);
 
@@ -553,6 +583,33 @@ function EditorPartido({
         </div>
       )}
 
+      {conFaltas && (
+        <div className="flex items-center justify-center gap-2">
+          <span className="text-[11px] uppercase tracking-wide text-zinc-500">Faltas</span>
+          <input
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={99}
+            value={faltasL}
+            onChange={(e) => setFaltasL(e.target.value)}
+            aria-label={`Faltas de ${nombreLocal}`}
+            className="w-12 rounded-lg bg-white/5 px-2 py-1 text-center text-sm tabular-nums text-white ring-1 ring-white/15"
+          />
+          <span className="text-zinc-500">–</span>
+          <input
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={99}
+            value={faltasV}
+            onChange={(e) => setFaltasV(e.target.value)}
+            aria-label={`Faltas de ${nombreVisitante}`}
+            className="w-12 rounded-lg bg-white/5 px-2 py-1 text-center text-sm tabular-nums text-white ring-1 ring-white/15"
+          />
+        </div>
+      )}
+
       {conMarcador ? (
         <p className="text-center text-[11px] text-zinc-400">
           {resultado === 'empate' ? (
@@ -587,7 +644,14 @@ function EditorPartido({
           tono="solido-ambar"
           className="px-3 py-1.5 text-xs"
           onClick={() =>
-            onGuardar({ puntosLocal: nl, puntosVisitante: nv, conMarcador, resultado })
+            onGuardar({
+              puntosLocal: nl,
+              puntosVisitante: nv,
+              faltasLocal: fl,
+              faltasVisitante: fv,
+              conMarcador,
+              resultado,
+            })
           }
         >
           Guardar

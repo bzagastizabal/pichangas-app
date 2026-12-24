@@ -293,6 +293,17 @@ export type Notificacion = {
   created_at: string;
 };
 
+// Faltas de equipo que ponen al rival en bonus. FIBA: el equipo entra en
+// penalizacion al cometer la QUINTA falta del periodo, y desde esa misma falta
+// se cobran tiros libres. Vive aqui porque lo comparten el visor, el panel del
+// operador y el tablero de Pichanga Control: dos umbrales distintos serian dos
+// verdades en la misma cancha (la TV diria BONUS y el tablero que falta una).
+export const FALTAS_BONUS = 5;
+
+export function enBonus(faltas: number): boolean {
+  return faltas >= FALTAS_BONUS;
+}
+
 // Marcador de baloncesto (utilitario independiente).
 export type Marcador = {
   id: string;

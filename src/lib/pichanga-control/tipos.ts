@@ -166,6 +166,9 @@ export const CRITERIOS_CRUCE: { id: CriterioCruce; nombre: string; detalle: stri
 ];
 
 export const MAX_VUELTAS = 8;
+// Tope del contador de faltas de equipo. No es una regla: es para que un
+// dedo pegado al +1 no deje un numero absurdo en el acta.
+export const MAX_FALTAS = 99;
 export const MAX_PRORROGAS = 6; // tiempos extra que se pueden agregar a una ficha
 export const PRORROGA_SEG = 300; // 5 min, el extra de siempre
 
@@ -192,6 +195,11 @@ export type Reglas = {
   // Apaga los cierres por puntos y por 6-0: se juega el tiempo completo. En un
   // partido por cuartos el cierre a los 11 cortaria el cuarto por la mitad.
   jugarAlTiempo: boolean;
+  // Contar las FALTAS DE EQUIPO de cada periodo. Se reinician con cada cuarto
+  // (asi se juega: la quinta falta del cuarto pone al rival en bonus) y se
+  // guardan en el acta junto al parcial. Apagado en la pichanga de 5 min,
+  // donde nadie lleva la cuenta; encendido en la ficha de partido.
+  llevarFaltas: boolean;
   // Tiempos extra ya concedidos en la ficha de partido. Va aparte de `vueltas`
   // para que la ficha siga sabiendo cual era el formato: con 4 cuartos y una
   // prorroga, el quinto periodo se llama TE1 y no "cuarto 5".
@@ -208,6 +216,7 @@ export const REGLAS_POR_DEFECTO: Reglas = {
   criterioCruce: 'puntos',
   cruceSeguido: false,
   jugarAlTiempo: false,
+  llevarFaltas: false,
   prorrogas: 0,
 };
 
@@ -223,6 +232,7 @@ export const REGLAS_TRIANGULAR: Reglas = {
   criterioCruce: 'puntos',
   cruceSeguido: false,
   jugarAlTiempo: true,
+  llevarFaltas: false,
   prorrogas: 0,
 };
 
@@ -254,6 +264,7 @@ export function reglasFicha(cuartos: number, minutos: number, base?: Reglas): Re
     criterioCruce: 'puntos',
     cruceSeguido: true,
     jugarAlTiempo: true,
+    llevarFaltas: true,
     prorrogas: 0,
   };
 }
@@ -301,6 +312,10 @@ export type Partido = Enfrentamiento & {
   numero: number;
   puntosLocal: number;
   puntosVisitante: number;
+  // Faltas de equipo cometidas en ESTE periodo (0 si no se llevan). Se guardan
+  // por partido porque es como se cuentan: cada cuarto arranca de nuevo.
+  faltasLocal: number;
+  faltasVisitante: number;
   conMarcador: boolean; // false = se anoto solo quien gano, sin puntos
   resultado: Resultado;
   motivoFin: MotivoFin;
@@ -350,6 +365,10 @@ export type Jornada = {
   cancha: Enfrentamiento | null; // partido en curso (o listo para empezar)
   puntosLocal: number;
   puntosVisitante: number;
+  // Faltas de equipo del periodo en curso. Vuelven a cero con el partido
+  // siguiente, igual que los puntos.
+  faltasLocal: number;
+  faltasVisitante: number;
   reloj: Reloj;
   cola: string[]; // esperando, en orden de prioridad de ingreso
   retorno: Retorno | null; // equipo descansando con retorno garantizado
@@ -381,6 +400,7 @@ export type EstadisticaEquipo = {
   tiempoEsperaSeg: number;
   puntosFavor: number; // solo de los partidos con marcador registrado
   puntosContra: number;
+  faltas: number; // faltas de equipo sumadas de todos los periodos del acta
   ingresos: number;
   enCancha: boolean;
   descansando: boolean; // tiene retorno pendiente
@@ -449,6 +469,8 @@ export type PeriodoFicha = {
   enCurso: boolean; // es el periodo que esta en cancha ahora
   puntosA: number;
   puntosB: number;
+  faltasA: number;
+  faltasB: number;
   conMarcador: boolean;
   resultado: Resultado | null;
   duracionSeg: number;
@@ -469,6 +491,11 @@ export type Ficha = {
   ganadosB: number;
   empatados: number;
   conMarcador: boolean;
+  // Faltas de equipo del partido completo. `conFaltas` dice si alguna vez se
+  // contaron: con cero faltas en todo el partido la fila sobra.
+  faltasA: number;
+  faltasB: number;
+  conFaltas: boolean;
   completo: boolean; // ya se jugaron todos los periodos
   ganadorId: string | null; // null = empatado o sin terminar
   empatado: boolean; // terminado y sin ganador: toca tiempo extra

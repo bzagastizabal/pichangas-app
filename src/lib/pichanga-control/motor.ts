@@ -18,6 +18,7 @@ import {
   LIMITE_PARTIDOS_SEGUIDOS,
   LIMITE_VICTORIAS,
   MAX_DESHACER,
+  MAX_FALTAS,
   MAX_PRORROGAS,
   MAX_VUELTAS,
   PRORROGA_SEG,
@@ -383,6 +384,8 @@ export function crearJornada(opciones?: {
     cancha: null,
     puntosLocal: 0,
     puntosVisitante: 0,
+    faltasLocal: 0,
+    faltasVisitante: 0,
     reloj: relojNuevo(opciones?.reglas?.duracionSeg ?? REGLAS_POR_DEFECTO.duracionSeg),
     cola: [],
     retorno: null,
@@ -620,6 +623,32 @@ export function fijarPuntos(j: Jornada, local: number, visitante: number): Jorna
 
 export function reiniciarPuntos(j: Jornada): Jornada {
   return { ...j, puntosLocal: 0, puntosVisitante: 0 };
+}
+
+// ---- faltas de equipo -----------------------------------------------------
+//
+// Se cuentan POR PERIODO: cada cuarto arranca en cero y la quinta falta del
+// cuarto pone al rival en bonus. Por eso viven junto al marcador en curso y se
+// guardan en el acta al cerrar el periodo, igual que el parcial.
+
+export function sumarFalta(j: Jornada, lado: Lado, n: number): Jornada {
+  if (!j.cancha || j.cerrada || !j.reglas.llevarFaltas) return j;
+  const tope = (v: number) => Math.max(0, Math.min(MAX_FALTAS, v + n));
+  return lado === 'local'
+    ? { ...j, faltasLocal: tope(j.faltasLocal) }
+    : { ...j, faltasVisitante: tope(j.faltasVisitante) };
+}
+
+/** Escribe las faltas tal cual: lo usa la adopcion desde el marcador de la TV. */
+export function fijarFaltas(j: Jornada, local: number, visitante: number): Jornada {
+  const l = Math.max(0, Math.min(MAX_FALTAS, Math.round(local)));
+  const v = Math.max(0, Math.min(MAX_FALTAS, Math.round(visitante)));
+  if (j.faltasLocal === l && j.faltasVisitante === v) return j;
+  return { ...j, faltasLocal: l, faltasVisitante: v };
+}
+
+export function reiniciarFaltas(j: Jornada): Jornada {
+  return { ...j, faltasLocal: 0, faltasVisitante: 0 };
 }
 
 /**
@@ -1082,6 +1111,8 @@ function conCanchaNueva(j: Jornada, permanece: string | null, nowMs: number): Jo
     victoriasEnCancha,
     puntosLocal: 0,
     puntosVisitante: 0,
+    faltasLocal: 0,
+    faltasVisitante: 0,
     reloj: relojNuevo(j.reglas.duracionSeg),
   };
 }
@@ -1189,6 +1220,8 @@ export function fijarEnfrentamiento(
     victoriasEnCancha,
     puntosLocal: 0,
     puntosVisitante: 0,
+    faltasLocal: 0,
+    faltasVisitante: 0,
     reloj: relojNuevo(j.reglas.duracionSeg),
   };
 }
@@ -1219,11 +1252,14 @@ export function registrarResultado(
 
   const conMarcador =
     j.reglas.llevarMarcador && (j.puntosLocal > 0 || j.puntosVisitante > 0);
+  const faltas = j.reglas.llevarFaltas;
   const partido: Partido = {
     ...j.cancha,
     numero: j.historial.length + 1,
     puntosLocal: j.puntosLocal,
     puntosVisitante: j.puntosVisitante,
+    faltasLocal: faltas ? j.faltasLocal : 0,
+    faltasVisitante: faltas ? j.faltasVisitante : 0,
     conMarcador,
     resultado,
     motivoFin,
@@ -1306,6 +1342,8 @@ export function registrarResultado(
     esperaDesdeMs,
     puntosLocal: 0,
     puntosVisitante: 0,
+    faltasLocal: 0,
+    faltasVisitante: 0,
     reloj: relojNuevo(j.reglas.duracionSeg),
     pila: [...j.pila, instantanea].slice(-MAX_DESHACER),
   };
@@ -1343,6 +1381,10 @@ export function resultadoDePuntos(local: number, visitante: number): Resultado {
 export type EdicionPartido = {
   puntosLocal?: number;
   puntosVisitante?: number;
+  // Las faltas se corrigen igual que los puntos: "esa quinta falta era del
+  // otro equipo" es lo que se discute mientras se juega.
+  faltasLocal?: number;
+  faltasVisitante?: number;
   conMarcador?: boolean;
   resultado?: Resultado;
 };
@@ -1362,11 +1404,14 @@ export function editarPartido(j: Jornada, numero: number, cambios: EdicionPartid
   const resultado =
     cambios.resultado ??
     (conMarcador ? resultadoDePuntos(puntosLocal, puntosVisitante) : p.resultado);
+  const tope = (v: number) => Math.max(0, Math.min(MAX_FALTAS, Math.round(v)));
   const corregido: Partido = {
     ...p,
     conMarcador,
     puntosLocal: conMarcador ? puntosLocal : 0,
     puntosVisitante: conMarcador ? puntosVisitante : 0,
+    faltasLocal: tope(cambios.faltasLocal ?? p.faltasLocal ?? 0),
+    faltasVisitante: tope(cambios.faltasVisitante ?? p.faltasVisitante ?? 0),
     resultado,
     // La moneda solo tiene sentido en un empate; si deja de serlo, se va.
     monedaId: resultado === 'empate' ? p.monedaId : null,
@@ -1458,9 +1503,12 @@ export function estadisticas(j: Jornada, nowMs: number): EstadisticaEquipo[] {
     let jugados = 0;
     let puntosFavor = 0;
     let puntosContra = 0;
+    let faltas = 0;
     for (const p of j.historial) {
       if (p.localId !== id && p.visitanteId !== id) continue;
       jugados++;
+      const suyoLocal = p.localId === id;
+      faltas += (suyoLocal ? p.faltasLocal : p.faltasVisitante) ?? 0;
       if (p.conMarcador) {
         const esLocal = p.localId === id;
         puntosFavor += esLocal ? p.puntosLocal : p.puntosVisitante;
@@ -1496,6 +1544,7 @@ export function estadisticas(j: Jornada, nowMs: number): EstadisticaEquipo[] {
       tiempoEsperaSeg: esperaSeg(j, id, nowMs),
       puntosFavor,
       puntosContra,
+      faltas,
       ingresos: j.ingresos[id] ?? 0,
       enCancha,
       descansando: j.retorno?.equipoId === id,
@@ -1789,6 +1838,9 @@ export function fichaDePartido(j: Jornada): Ficha | null {
   let ganadosB = 0;
   let empatados = 0;
   let conMarcador = false;
+  let faltasA = 0;
+  let faltasB = 0;
+  let conFaltas = false;
   let duracionSeg = 0;
   for (let i = 0; i < total; i++) {
     const et = nombrePeriodo(i, cuartos);
@@ -1802,6 +1854,8 @@ export function fichaDePartido(j: Jornada): Ficha | null {
         enCurso: enCanchaAhora && i === jugadosDelCruce.length,
         puntosA: 0,
         puntosB: 0,
+        faltasA: 0,
+        faltasB: 0,
         conMarcador: false,
         resultado: null,
         duracionSeg: 0,
@@ -1811,8 +1865,14 @@ export function fichaDePartido(j: Jornada): Ficha | null {
     const derecho = p.localId === a.id;
     const pa = p.conMarcador ? (derecho ? p.puntosLocal : p.puntosVisitante) : 0;
     const pb = p.conMarcador ? (derecho ? p.puntosVisitante : p.puntosLocal) : 0;
+    // Jornadas guardadas antes de las faltas no traen los campos: `?? 0`.
+    const fa = (derecho ? p.faltasLocal : p.faltasVisitante) ?? 0;
+    const fb = (derecho ? p.faltasVisitante : p.faltasLocal) ?? 0;
     puntosA += pa;
     puntosB += pb;
+    faltasA += fa;
+    faltasB += fb;
+    if (fa > 0 || fb > 0) conFaltas = true;
     if (p.conMarcador) conMarcador = true;
     duracionSeg += p.duracionSeg;
     if (p.resultado === 'empate') empatados++;
@@ -1829,6 +1889,8 @@ export function fichaDePartido(j: Jornada): Ficha | null {
       enCurso: false,
       puntosA: pa,
       puntosB: pb,
+      faltasA: fa,
+      faltasB: fb,
       conMarcador: p.conMarcador,
       resultado: p.resultado,
       duracionSeg: p.duracionSeg,
@@ -1872,6 +1934,12 @@ export function fichaDePartido(j: Jornada): Ficha | null {
     ganadosB,
     empatados,
     conMarcador,
+    faltasA,
+    faltasB,
+    // Tambien cuenta como "con faltas" si se estan contando ahora mismo: en el
+    // primer cuarto todavia no hay ninguna anotada y la fila igual tiene que
+    // aparecer, o el contador del tablero no se refleja en la ficha.
+    conFaltas: conFaltas || j.reglas.llevarFaltas,
     completo: serie.completa,
     ganadorId: serie.ganadorId,
     empatado: serie.completa && serie.ganadorId == null,

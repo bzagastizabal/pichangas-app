@@ -9,7 +9,7 @@ import Image from 'next/image';
 import { useEffect, useRef, useState, type FormHTMLAttributes } from 'react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/client';
-import { formatearReloj, msRestantes, type Marcador } from '@/lib/types';
+import { enBonus, formatearReloj, msRestantes, type Marcador } from '@/lib/types';
 import {
   aplicarEventoFast,
   canalFast,
@@ -423,7 +423,12 @@ function BloqueEquipo({ m, equipo, fast }: { m: Marcador; equipo: Lado; fast: Fa
   const puntos = equipo === 'local' ? m.puntos_local : m.puntos_visitante;
   const faltas = equipo === 'local' ? m.faltas_local : m.faltas_visitante;
   const timeouts = equipo === 'local' ? m.timeouts_local : m.timeouts_visitante;
-  const bonus = faltas >= 4;
+  // FIBA: el equipo entra en penalizacion con la QUINTA falta del periodo, y
+  // desde esa misma falta se cobran tiros libres. El umbral es compartido
+  // (`FALTAS_BONUS`) con el tablero de Pichanga Control, que ahora tambien
+  // cuenta faltas: con dos numeros distintos la TV diria BONUS mientras el
+  // tablero dice que falta una.
+  const bonus = enBonus(faltas);
   const a = ACCENT[equipo];
   const tonoPlus: Tono = equipo === 'local' ? 'primario' : 'azul';
   const eq: 'l' | 'v' = equipo === 'local' ? 'l' : 'v';

@@ -9,7 +9,7 @@ import Image from 'next/image';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/client';
-import { formatearReloj, msRestantes, type Marcador } from '@/lib/types';
+import { enBonus, formatearReloj, msRestantes, type Marcador } from '@/lib/types';
 import {
   configAvisos,
   numeroEnPalabras,
@@ -565,7 +565,12 @@ function PanelEquipo({
   // para que 9 vs 12 no queden desproporcionados.
   digitosGlobal?: number;
 }) {
-  const bonus = faltas >= 4;
+  // FIBA: el equipo entra en penalizacion con la QUINTA falta del periodo, y
+  // desde esa misma falta se cobran tiros libres. El umbral es compartido
+  // (`FALTAS_BONUS`) con el tablero de Pichanga Control, que ahora tambien
+  // cuenta faltas: con dos numeros distintos la TV diria BONUS mientras el
+  // tablero dice que falta una.
+  const bonus = enBonus(faltas);
   const flash = useFlashAlCambiar(puntos);
   const acento = ACENTO[lado];
 

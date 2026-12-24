@@ -11,6 +11,7 @@
 import { nuevoSlug } from './motor';
 import {
   COLORES_EQUIPO,
+  MAX_FALTAS,
   MAX_PRORROGAS,
   MAX_VUELTAS,
   REGLAS_POR_DEFECTO,
@@ -89,6 +90,9 @@ export function normalizarJornada(bruto: unknown): Jornada | null {
     .map((p, i) => ({
       ...p,
       numero: num(p.numero, i + 1),
+      // Partidos guardados antes de las faltas: cero, que es lo que se contó.
+      faltasLocal: Math.max(0, Math.min(MAX_FALTAS, num(p.faltasLocal, 0))),
+      faltasVisitante: Math.max(0, Math.min(MAX_FALTAS, num(p.faltasVisitante, 0))),
       conMarcador: typeof p.conMarcador === 'boolean' ? p.conMarcador : p.puntosLocal > 0 || p.puntosVisitante > 0,
       repeticiones: num(p.repeticiones, 0),
       codigo: p.codigo ?? 'cola',
@@ -117,6 +121,12 @@ export function normalizarJornada(bruto: unknown): Jornada | null {
         : ('puntos' as CriterioCruce),
     cruceSeguido: Boolean(reglasBrutas.cruceSeguido),
     jugarAlTiempo: Boolean(reglasBrutas.jugarAlTiempo),
+    // Jornadas guardadas antes de las faltas de equipo: la ficha las cuenta
+    // (es el acta de un partido), la pichanga de 5 min no.
+    llevarFaltas:
+      typeof reglasBrutas.llevarFaltas === 'boolean'
+        ? reglasBrutas.llevarFaltas
+        : modalidad === 'partido',
     // Jornadas guardadas antes de la ficha: sin tiempos extra.
     prorrogas: Math.max(0, Math.min(MAX_PRORROGAS, Math.round(num(reglasBrutas.prorrogas, 0)))),
   };
@@ -143,6 +153,8 @@ export function normalizarJornada(bruto: unknown): Jornada | null {
     cancha: (j.cancha ?? null) as Jornada['cancha'],
     puntosLocal: num(j.puntosLocal, 0),
     puntosVisitante: num(j.puntosVisitante, 0),
+    faltasLocal: Math.max(0, Math.min(MAX_FALTAS, num(j.faltasLocal, 0))),
+    faltasVisitante: Math.max(0, Math.min(MAX_FALTAS, num(j.faltasVisitante, 0))),
     reloj: {
       corriendo: Boolean(relojBruto.corriendo),
       inicioMs: typeof relojBruto.inicioMs === 'number' ? relojBruto.inicioMs : null,

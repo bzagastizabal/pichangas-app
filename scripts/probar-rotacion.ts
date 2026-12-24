@@ -22,6 +22,7 @@ import {
   esFicha,
   estadisticas,
   fichaDePartido,
+  fijarFaltas,
   fijarPuntos,
   finPorRegla,
   iniciarJornada,
@@ -35,6 +36,7 @@ import {
   resultadoDePuntos,
   seriesDeCruce,
   seriesGanadas,
+  sumarFalta,
   sumarPuntos,
   topePartidosSeguidos,
   vecesEntre,
@@ -45,8 +47,14 @@ import {
   rngSembrado,
   simular,
 } from '../src/lib/pichanga-control/simulador';
+import { normalizarJornada } from '../src/lib/pichanga-control/almacen';
+import {
+  FALTAS_BONUS,
+  enBonus,
+} from '../src/lib/types';
 import {
   LIMITE_VICTORIAS,
+  MAX_FALTAS,
   MINIMO_FICHA,
   MODALIDADES,
   minimoEquipos,
@@ -1128,6 +1136,181 @@ titulo('8. Ficha de partido (2 equipos)');
     comprobar(agregarProrroga(otra, 0) === otra, 'no se debería poder prorrogar una pichanga');
     const ac = acumuladoFicha(otra);
     comprobar(ac.local === 0 && ac.visitante === 0, 'fuera de la ficha no hay acumulado');
+  }
+}
+
+// ---------------------------------------------------------------------------
+//
+// Faltas de equipo POR CUARTO. Dos cosas que sostener: el contador vive en el
+// periodo (se reinicia con cada uno, no se arrastra) y el acta guarda las de
+// cada periodo, asi que la ficha las puede repartir y sumar como los puntos.
+
+titulo('9. Faltas de equipo por periodo');
+{
+  function fichaConFaltas(cuartos: number, minutos: number, llevarFaltas = true): Jornada {
+    let j = crearJornada({
+      modalidad: 'partido',
+      creadaMs: 0,
+      reglas: { ...reglasFicha(cuartos, minutos), llevarFaltas },
+    });
+    for (const nombre of nombres(2)) j = agregarEquipo(j, nombre, 0);
+    return iniciarJornada(j, 0);
+  }
+  /** Cierra el periodo con marcador y faltas, con el reloj gastado. */
+  function cerrarF(j: Jornada, pl: number, pv: number, fl: number, fv: number, t: number): Jornada {
+    let x: Jornada = { ...j, reloj: { corriendo: false, inicioMs: null, restanteMs: 0 } };
+    x = fijarPuntos(x, pl, pv);
+    for (let i = 0; i < fl; i++) x = sumarFalta(x, 'local', 1);
+    for (let i = 0; i < fv; i++) x = sumarFalta(x, 'visitante', 1);
+    return registrarResultado(x, { resultado: resultadoDePuntos(pl, pv), motivoFin: 'tiempo' }, t);
+  }
+
+  // a) El contador obedece la regla y no se sale de rango.
+  {
+    const j = fichaConFaltas(4, 10);
+    comprobar(j.reglas.llevarFaltas, 'la ficha debería nacer contando faltas');
+    comprobar(j.faltasLocal === 0 && j.faltasVisitante === 0, 'el contador debería arrancar en cero');
+    const una = sumarFalta(j, 'local', 1);
+    comprobar(una.faltasLocal === 1 && una.faltasVisitante === 0, 'la falta debería ir al equipo que se indica');
+    comprobar(sumarFalta(una, 'local', -1).faltasLocal === 0, 'se debería poder corregir una falta');
+    comprobar(sumarFalta(j, 'local', -1).faltasLocal === 0, 'el contador nunca debería ser negativo');
+    let tope = j;
+    for (let i = 0; i < MAX_FALTAS + 10; i++) tope = sumarFalta(tope, 'visitante', 1);
+    comprobar(tope.faltasVisitante === MAX_FALTAS, `el contador debería topar en ${MAX_FALTAS}`);
+    // Apagado, el contador no se mueve: el tablero ni siquiera lo muestra.
+    const sin = fichaConFaltas(4, 10, false);
+    comprobar(sumarFalta(sin, 'local', 1) === sin, 'con la regla apagada no se deberían contar faltas');
+    // Y lo que llegue del marcador de la TV se escribe tal cual (adopcion).
+    const adoptada = fijarFaltas(j, 3, 5);
+    comprobar(adoptada.faltasLocal === 3 && adoptada.faltasVisitante === 5, 'fijarFaltas debería escribir lo que llega');
+    comprobar(fijarFaltas(j, -2, 500).faltasLocal === 0 && fijarFaltas(j, -2, 500).faltasVisitante === MAX_FALTAS, 'fijarFaltas debería acotar');
+  }
+
+  // b) Cada periodo guarda las suyas y el contador vuelve a cero.
+  {
+    let j = fichaConFaltas(4, 10);
+    const a = j.equipos[0].id;
+    const b = j.equipos[1].id;
+    j = cerrarF(j, 18, 15, 3, 5, 600_000);
+    comprobar(j.historial[0].faltasLocal === 3 && j.historial[0].faltasVisitante === 5, 'el acta debería guardar las faltas del periodo');
+    comprobar(
+      j.faltasLocal === 0 && j.faltasVisitante === 0,
+      'el contador debería volver a cero en el periodo siguiente',
+    );
+    j = cerrarF(j, 12, 20, 6, 2, 1_200_000);
+    j = cerrarF(j, 9, 9, 4, 4, 1_800_000);
+    j = cerrarF(j, 11, 14, 5, 1, 2_400_000);
+    const f = fichaDePartido(j)!;
+    comprobar(f.conFaltas, 'la ficha debería declarar que se contaron faltas');
+    comprobar(
+      f.periodos.map((p) => `${p.faltasA}-${p.faltasB}`).join(' ') === '3-5 6-2 4-4 5-1',
+      'la ficha debería repartir las faltas periodo por periodo',
+    );
+    comprobar(f.faltasA === 18 && f.faltasB === 12, `el total debería ser 18-12 y fue ${f.faltasA}-${f.faltasB}`);
+    // El bonus se mira por periodo, no sobre el total: 18 faltas en el partido
+    // no ponen a nadie en bonus en el primer cuarto.
+    comprobar(!enBonus(f.periodos[0].faltasA) && enBonus(f.periodos[0].faltasB), 'con 3 y 5 faltas, solo el segundo está en bonus');
+    comprobar(enBonus(FALTAS_BONUS) && !enBonus(FALTAS_BONUS - 1), `el bonus debería entrar a la ${FALTAS_BONUS}ª falta`);
+    // Las estadisticas suman las del equipo, no las del lado.
+    const st = estadisticas(j, 2_400_000);
+    const sa = st.find((x) => x.equipo.id === a)!;
+    const sb = st.find((x) => x.equipo.id === b)!;
+    comprobar(sa.faltas === 18 && sb.faltas === 12, 'las estadísticas deberían sumar las faltas de cada equipo');
+    console.log(`   ✓ 4 cuartos con faltas 3-5 / 6-2 / 4-4 / 5-1 → total ${f.faltasA}-${f.faltasB}, contador en cero entre periodos`);
+  }
+
+  // c) Los lados invertidos no mezclan las faltas de los equipos. En la ficha
+  //    los lados no rotan, asi que se arma a mano el caso con la tradicional.
+  {
+    let j = crearJornada({ modalidad: 'tradicional', creadaMs: 0, reglas: { llevarFaltas: true, llevarMarcador: true } });
+    for (const nombre of nombres(3)) j = agregarEquipo(j, nombre, 0);
+    j = iniciarJornada(j, 0);
+    const l1 = j.cancha!.localId;
+    const v1 = j.cancha!.visitanteId;
+    let x = sumarFalta(j, 'local', 2);
+    x = sumarFalta(x, 'visitante', 4);
+    x = fijarPuntos(x, 11, 7);
+    x = registrarResultado(x, { resultado: 'local' }, 300_000);
+    const st = estadisticas(x, 300_000);
+    comprobar(st.find((s) => s.equipo.id === l1)!.faltas === 2, 'el local debería llevar 2 faltas');
+    comprobar(st.find((s) => s.equipo.id === v1)!.faltas === 4, 'el visitante debería llevar 4');
+    // El perdedor sale: el que entra lo hace con el contador limpio.
+    comprobar(x.faltasLocal === 0 && x.faltasVisitante === 0, 'el partido nuevo debería arrancar sin faltas');
+  }
+
+  // d) Corregir el acta corrige las faltas, y quitar un periodo las descuenta.
+  {
+    let j = fichaConFaltas(2, 20);
+    j = cerrarF(j, 30, 28, 5, 3, 1_200_000);
+    j = cerrarF(j, 20, 25, 2, 6, 2_400_000);
+    const antes = fichaDePartido(j)!;
+    comprobar(antes.faltasA === 7 && antes.faltasB === 9, 'el total de faltas debería ser 7-9');
+    // "Esa quinta falta era del otro": se corrige el primer tiempo.
+    j = editarPartido(j, 1, { faltasLocal: 4, faltasVisitante: 4 });
+    const corregida = fichaDePartido(j)!;
+    comprobar(
+      corregida.periodos[0].faltasA === 4 && corregida.periodos[0].faltasB === 4,
+      'el acta corregida debería mostrar 4-4 en el primer tiempo',
+    );
+    comprobar(corregida.faltasA === 6 && corregida.faltasB === 10, 'y el total debería recalcularse a 6-10');
+    comprobar(
+      corregida.puntosA === antes.puntosA && corregida.puntosB === antes.puntosB,
+      'corregir solo las faltas no debería tocar el marcador',
+    );
+    // Editar el marcador sin mencionar las faltas las deja como estaban.
+    j = editarPartido(j, 1, { puntosLocal: 31, puntosVisitante: 28 });
+    comprobar(fichaDePartido(j)!.periodos[0].faltasA === 4, 'editar los puntos no debería borrar las faltas');
+    j = quitarPartido(j, 1);
+    const sinUno = fichaDePartido(j)!;
+    comprobar(sinUno.faltasA === 2 && sinUno.faltasB === 6, 'quitar el periodo del acta debería quitar sus faltas');
+  }
+
+  // e) Jornadas guardadas antes de las faltas: cero y sin fila de faltas.
+  {
+    let j = fichaConFaltas(2, 20, false);
+    j = cerrarF(j, 30, 28, 0, 0, 1_200_000);
+    // Lo que habría en localStorage de una version anterior: sin los campos.
+    const bruto = JSON.parse(JSON.stringify(j)) as Record<string, unknown>;
+    delete bruto.faltasLocal;
+    delete bruto.faltasVisitante;
+    const reglas = bruto.reglas as Record<string, unknown>;
+    delete reglas.llevarFaltas;
+    for (const p of bruto.historial as Record<string, unknown>[]) {
+      delete p.faltasLocal;
+      delete p.faltasVisitante;
+    }
+    const vieja = normalizarJornada(bruto)!;
+    comprobar(vieja != null, 'la jornada vieja debería cargarse igual');
+    comprobar(vieja.faltasLocal === 0 && vieja.faltasVisitante === 0, 'el contador debería rellenarse en cero');
+    comprobar(vieja.historial[0].faltasLocal === 0, 'los periodos viejos deberían quedar en cero faltas');
+    comprobar(vieja.reglas.llevarFaltas, 'una ficha vieja debería pasar a contar faltas');
+    const f = fichaDePartido(vieja)!;
+    comprobar(f.faltasA === 0 && f.faltasB === 0, 'sin faltas guardadas el total debería ser cero');
+    // Y una pichanga vieja NO empieza a contar faltas sola.
+    let p = crearJornada({ modalidad: 'tradicional', creadaMs: 0 });
+    for (const nombre of nombres(3)) p = agregarEquipo(p, nombre, 0);
+    const brutoP = JSON.parse(JSON.stringify(iniciarJornada(p, 0))) as Record<string, unknown>;
+    delete (brutoP.reglas as Record<string, unknown>).llevarFaltas;
+    comprobar(
+      normalizarJornada(brutoP)!.reglas.llevarFaltas === false,
+      'una pichanga vieja no debería empezar a contar faltas sola',
+    );
+  }
+
+  // f) Con la regla apagada el acta no inventa faltas.
+  {
+    let j = fichaConFaltas(1, 20, false);
+    const x = fijarFaltas(j, 4, 4); // alguien las escribió desde el marcador
+    j = registrarResultado(
+      fijarPuntos({ ...x, reloj: { corriendo: false, inicioMs: null, restanteMs: 0 } }, 40, 38),
+      { resultado: 'local', motivoFin: 'tiempo' },
+      1_200_000,
+    );
+    comprobar(
+      j.historial[0].faltasLocal === 0 && j.historial[0].faltasVisitante === 0,
+      'sin la regla encendida el acta debería guardar cero faltas',
+    );
+    comprobar(fichaDePartido(j)!.conFaltas === false, 'y la ficha no debería mostrar la fila de faltas');
   }
 }
 

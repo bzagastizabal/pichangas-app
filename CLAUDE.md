@@ -426,6 +426,30 @@ decide si la pichanga se realiza o se cancela.)
       distinto el 54-37, corregir el acta recalcula el total y la cuenta de la TV cuadra en los
       dos sentidos. En navegador real: crear la ficha desde la bienvenida, cerrar los cuatro
       cuartos, ver el acumulado y conceder el tiempo extra.
+  - **Faltas de equipo por cuarto** (`reglas.llevarFaltas`, encendido en la ficha). Un contador
+    por equipo junto al marcador. Se cuentan POR PERIODO —cada cuarto arranca en cero— porque es
+    como se juega: a la quinta falta del cuarto el rival tira libres. El chip avisa en ámbar con
+    una falta pendiente y pasa a rojo con **BONUS** al entrar en penalización.
+    - `FALTAS_BONUS = 5` vive en `lib/types` y lo comparten el visor, el panel del operador y el
+      tablero. El visor y el control encendían el BONUS a las 4 sin razón escrita; con el tablero
+      contando faltas eso serían dos verdades en la misma cancha (la TV diría BONUS mientras el
+      tablero dice que falta una), así que los tres pasan por `enBonus()`.
+    - Las faltas viajan a la TV como los puntos, pero **sin acumular**: el casillero de faltas del
+      marcador cuenta el periodo igual que el del tablero, así que se comparan de frente (los
+      puntos sí llevan el total del partido y hay que descontar). Y se ADOPTAN de vuelta si las
+      carga el operador desde el dock o desde `/marcador/<slug>?op=…`, con el mismo par de
+      testigos que los puntos (`faltasVistas` dispara la adopción, `faltasLocales` el empujón).
+    - Cada `Partido` del acta guarda las suyas (`faltasLocal`/`faltasVisitante`) y la ficha las
+      reparte periodo por periodo con su total, igual que los parciales: corregir el acta desde
+      ✏️ recalcula las faltas y el total. Las estadísticas ganan columna **Faltas**; la de cruces
+      pendientes pasó de llamarse "Faltan" a "Cruces", que al lado de las faltas de equipo eran
+      dos cosas distintas con el mismo nombre.
+    - Se encienden en cualquier modalidad desde el panel de reglas (el triangular por cuartos
+      también las quiere); apagadas, el acta guarda cero y la fila no aparece. Jornadas guardadas
+      antes de esto: la ficha pasa a contarlas y la pichanga de 5 min no (`normalizarJornada`).
+    - Probado en `npm run probar:rotacion` (bloque 9) y en navegador real: contar y corregir, el
+      bonus a la quinta, el reinicio en cada periodo, la fila de la ficha, el chip del historial
+      y la corrección desde el acta.
   - **Corregir el acta** (`editarPartido` / `quitarPartido` + ✏️ en el historial): se puede
     reescribir el marcador de un partido ya jugado, cambiar el ganador de uno registrado sin
     marcador y quitar del acta el doble toque en "Ganó X". Dos reglas:

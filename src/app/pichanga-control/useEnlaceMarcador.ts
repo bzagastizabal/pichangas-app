@@ -28,6 +28,7 @@ import {
   ajustarReloj,
   colorDe,
   enlazarMarcador,
+  fijarFaltas,
   fijarPuntos,
   marcadorFicha,
   fijarRestante,
@@ -107,6 +108,11 @@ export function useEnlaceMarcador({
   // adopta una anotacion ajena, el espejo todavia ve los puntos viejos y los
   // devolvia al marcador, borrando lo que acababa de llegar.
   const puntosLocales = useRef<{ l: number; v: number } | null>(null);
+  // Mismo par de testigos para las FALTAS de equipo. Van por el periodo en
+  // curso, no acumuladas: el casillero de faltas de la TV cuenta el cuarto,
+  // igual que el del tablero, asi que aqui se comparan de frente.
+  const faltasVistas = useRef<{ l: number; v: number } | null>(null);
+  const faltasLocales = useRef<{ l: number; v: number } | null>(null);
 
   const estado: EstadoEnlace = !marcadorId
     ? 'sin_enlace'
@@ -257,6 +263,19 @@ export function useEnlaceMarcador({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- solo reacciona a lo que llega del marcador
   }, [marcador, aplicar]);
 
+  // --- adopción de faltas: las cargó el operador del marcador ---
+  useEffect(() => {
+    if (!marcador || !j || !j.reglas.llevarFaltas) return;
+    const previos = faltasVistas.current;
+    const ahora = { l: marcador.faltas_local, v: marcador.faltas_visitante };
+    faltasVistas.current = ahora;
+    if (!previos) return;
+    if (previos.l === ahora.l && previos.v === ahora.v) return;
+    if (ahora.l === j.faltasLocal && ahora.v === j.faltasVisitante) return;
+    aplicar((x) => fijarFaltas(x, ahora.l, ahora.v));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- solo reacciona a lo que llega del marcador
+  }, [marcador, aplicar]);
+
   // --- espejo del partido actual: nombres, colores, puntos y duración ---
   useEffect(() => {
     if (!marcadorId || !marcador || !j) return;
@@ -283,6 +302,17 @@ export function useEnlaceMarcador({
       if (propios.l !== marcador.puntos_local) cambios.puntosLocal = propios.l;
       if (propios.v !== marcador.puntos_visitante) cambios.puntosVisitante = propios.v;
     }
+    // Faltas de equipo: solo si la jornada las lleva. Si están apagadas, el
+    // casillero de la TV es del operador y no se le pisa.
+    if (j.reglas.llevarFaltas) {
+      const mias = { l: j.faltasLocal, v: j.faltasVisitante };
+      const antes = faltasLocales.current;
+      faltasLocales.current = mias;
+      if (!antes || antes.l !== mias.l || antes.v !== mias.v) {
+        if (mias.l !== marcador.faltas_local) cambios.faltasLocal = mias.l;
+        if (mias.v !== marcador.faltas_visitante) cambios.faltasVisitante = mias.v;
+      }
+    }
     if (j.reglas.duracionSeg !== marcador.duracion_periodo_seg)
       cambios.duracionSeg = j.reglas.duracionSeg;
     if (Object.keys(cambios).length === 0) return;
@@ -291,6 +321,10 @@ export function useEnlaceMarcador({
       emitir({ t: 'pts', eq: 'l', d: cambios.puntosLocal - marcador.puntos_local });
     if (cambios.puntosVisitante != null)
       emitir({ t: 'pts', eq: 'v', d: cambios.puntosVisitante - marcador.puntos_visitante });
+    if (cambios.faltasLocal != null)
+      emitir({ t: 'fal', eq: 'l', d: cambios.faltasLocal - marcador.faltas_local });
+    if (cambios.faltasVisitante != null)
+      emitir({ t: 'fal', eq: 'v', d: cambios.faltasVisitante - marcador.faltas_visitante });
     void empujarMarcador(marcadorId, cambios);
   }, [
     marcadorId,

@@ -183,6 +183,8 @@ export async function empujarMarcador(
     nombreVisitante?: string;
     puntosLocal?: number;
     puntosVisitante?: number;
+    faltasLocal?: number;
+    faltasVisitante?: number;
     duracionSeg?: number;
     titulo?: string;
     colorLocal?: string;
@@ -195,6 +197,10 @@ export async function empujarMarcador(
     fila.nombre_visitante = datos.nombreVisitante.slice(0, 40) || 'VISITANTE';
   if (datos.puntosLocal != null) fila.puntos_local = Math.max(0, datos.puntosLocal);
   if (datos.puntosVisitante != null) fila.puntos_visitante = Math.max(0, datos.puntosVisitante);
+  // Las faltas de equipo del periodo en curso: la pantalla grande ya tiene el
+  // casillero (y el BONUS), solo le faltaba quien se lo llenara.
+  if (datos.faltasLocal != null) fila.faltas_local = Math.max(0, datos.faltasLocal);
+  if (datos.faltasVisitante != null) fila.faltas_visitante = Math.max(0, datos.faltasVisitante);
   if (datos.duracionSeg != null) fila.duracion_periodo_seg = Math.max(30, Math.round(datos.duracionSeg));
   if (datos.titulo != null) fila.titulo = datos.titulo.slice(0, 60) || null;
   // El color del chaleco pinta el nombre en la pantalla grande.

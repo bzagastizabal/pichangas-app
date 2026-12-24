@@ -34,6 +34,7 @@ import {
   type Jornada,
   type Modalidad,
 } from '@/lib/pichanga-control/tipos';
+import { FALTAS_BONUS } from '@/lib/types';
 import { BotonTactil, Chip, Panel, PuntoColor, SelectorColor } from './piezas';
 
 export function RegistroEquipos({
@@ -405,6 +406,26 @@ export function RegistroEquipos({
               Se juega el reloj completo: se apagan los cierres por {j.reglas.puntosObjetivo} puntos
               y por {j.reglas.diferenciaKo}-0. Es lo que corresponde cuando el partido se divide en
               cuartos, porque cortar un cuarto antes deja la suma coja.
+            </span>
+          </span>
+        </label>
+        <label className="mt-2 flex items-start gap-3 rounded-xl border border-white/10 bg-black/20 p-3">
+          <input
+            type="checkbox"
+            checked={j.reglas.llevarFaltas}
+            onChange={(e) =>
+              aplicar((x, now) =>
+                fijarReglas(x, { ...x.reglas, llevarFaltas: e.target.checked }, now),
+              )
+            }
+            className="mt-0.5 h-5 w-5 accent-orange-600"
+          />
+          <span className="text-sm">
+            Contar faltas de equipo
+            <span className="mt-0.5 block text-[11px] text-zinc-400">
+              Un contador de faltas por equipo en cada {ficha ? 'periodo' : 'partido'}: vuelve a
+              cero con el siguiente y a la {FALTAS_BONUS}ª el rival tira libres. Se guarda en el
+              acta junto al marcador y se proyecta en la TV.
             </span>
           </span>
         </label>

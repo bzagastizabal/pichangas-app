@@ -21,11 +21,13 @@ import {
   resultadoDePuntos,
   restanteMs,
   serieEnCancha,
+  sumarFalta,
   sumarPuntos,
   vueltasDe,
 } from '@/lib/pichanga-control/motor';
 import { colorEquipo } from '@/lib/pichanga-control/tipos';
 import type { CodigoDecision, Jornada, Lado, SerieCruce } from '@/lib/pichanga-control/tipos';
+import { enBonus, FALTAS_BONUS } from '@/lib/types';
 import { Avisos, BotonTactil, Chip, Panel, type Tono } from './piezas';
 import { useAvisosPartido } from './useAvisosPartido';
 import { etiquetaSeg } from '@/lib/cronometro-avisos';
@@ -128,6 +130,9 @@ export function Tablero({
   // basquet para enterarse de como va el tercer cuarto por separado.
   const acum = ficha ? acumuladoFicha(j) : { local: 0, visitante: 0 };
   const periodo = periodoEnCancha(j);
+  // Faltas de equipo del periodo en curso. Se cuentan por cuarto: el contador
+  // vuelve a cero con el periodo siguiente, igual que el parcial.
+  const conFaltas = j.reglas.llevarFaltas;
 
   function puntos(lado: Lado, n: number) {
     const siguiente = sumarPuntos(j, lado, n);
@@ -137,6 +142,10 @@ export function Tablero({
       return finPorRegla(y) ? pausa(y, now) : y;
     });
     if (cierre && sonido) tocarBocina(true, 'ncaa');
+  }
+
+  function falta(lado: Lado, n: number) {
+    aplicar((x) => sumarFalta(x, lado, n));
   }
 
   function alternarReloj() {
@@ -333,6 +342,7 @@ export function Tablero({
           conMarcador={marcador}
           ganando={Boolean(fin && fin.ganador === 'local')}
           onSumar={(n) => puntos('local', n)}
+          faltas={conFaltas ? { valor: j.faltasLocal, onSumar: (n) => falta('local', n) } : null}
           modoTv={modoTv}
           tamPuntos={tamPuntos}
           tamNombre={tamNombre}
@@ -349,6 +359,9 @@ export function Tablero({
           conMarcador={marcador}
           ganando={Boolean(fin && fin.ganador === 'visitante')}
           onSumar={(n) => puntos('visitante', n)}
+          faltas={
+            conFaltas ? { valor: j.faltasVisitante, onSumar: (n) => falta('visitante', n) } : null
+          }
           modoTv={modoTv}
           tamPuntos={tamPuntos}
           tamNombre={tamNombre}
@@ -374,6 +387,7 @@ export function Tablero({
         <CierrePeriodo
           j={j}
           periodo={periodo}
+          conFaltas={conFaltas}
           local={local}
           visitante={visitante}
           conMarcador={marcador}
@@ -484,6 +498,7 @@ function CierrePeriodo({
   local,
   visitante,
   conMarcador,
+  conFaltas,
   colorLocal,
   colorVisitante,
   onCerrar,
@@ -493,6 +508,7 @@ function CierrePeriodo({
   local: string;
   visitante: string;
   conMarcador: boolean;
+  conFaltas: boolean;
   colorLocal: string;
   colorVisitante: string;
   onCerrar: (resultado: 'local' | 'visitante' | 'empate') => void;
@@ -530,6 +546,10 @@ function CierrePeriodo({
         {ultimo
           ? 'Es el último periodo: después queda el resultado final del partido.'
           : `Después sigue ${periodo.indice + 2} de ${periodo.total}.`}
+        {conFaltas &&
+          (periodo.indice + 1 < periodo.total
+            ? ` Las faltas de equipo (${j.faltasLocal}-${j.faltasVisitante}) quedan en la ficha y el contador vuelve a cero.`
+            : ` Las faltas de equipo (${j.faltasLocal}-${j.faltasVisitante}) quedan en la ficha.`)}
       </p>
     </div>
   );
@@ -619,6 +639,7 @@ function LadoEquipo({
   conMarcador,
   ganando,
   onSumar,
+  faltas,
   modoTv,
   tamPuntos,
   tamNombre,
@@ -634,6 +655,8 @@ function LadoEquipo({
   conMarcador: boolean;
   ganando: boolean;
   onSumar: (n: number) => void;
+  // Faltas de equipo del periodo. null = esta jornada no las lleva.
+  faltas?: { valor: number; onSumar: (n: number) => void } | null;
   modoTv: boolean;
   tamPuntos: string;
   tamNombre: string;
@@ -683,6 +706,73 @@ function LadoEquipo({
             −1
           </BotonTactil>
         </div>
+      )}
+      {faltas && <FaltasEquipo valor={faltas.valor} onSumar={faltas.onSumar} modoTv={modoTv} />}
+    </div>
+  );
+}
+
+/**
+ * Faltas de equipo del periodo. El numero importa por una sola razon: a la
+ * quinta del cuarto el rival tira libres, asi que el chip avisa cuando falta
+ * una y se pone en rojo al entrar en bonus. Se reinicia con cada periodo.
+ */
+function FaltasEquipo({
+  valor,
+  onSumar,
+  modoTv,
+}: {
+  valor: number;
+  onSumar: (n: number) => void;
+  modoTv: boolean;
+}) {
+  const bonus = enBonus(valor);
+  const aviso = !bonus && valor === FALTAS_BONUS - 1;
+  return (
+    <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+      <span
+        title={
+          bonus
+            ? `En bonus: desde la falta ${FALTAS_BONUS} del periodo, el rival tira libres`
+            : aviso
+              ? 'Con una falta más entra en bonus'
+              : 'Faltas de equipo en este periodo'
+        }
+        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] uppercase tracking-widest ring-1 ${
+          bonus
+            ? 'animate-glow-soft bg-red-500/20 text-red-100 ring-red-400/60'
+            : aviso
+              ? 'bg-amber-400/15 text-amber-100 ring-amber-300/40'
+              : 'bg-white/5 text-zinc-300 ring-white/15'
+        }`}
+      >
+        Faltas
+        <b className="font-[family-name:var(--font-orbitron)] text-sm tabular-nums">{valor}</b>
+        {bonus && (
+          <span className="rounded bg-red-500 px-1 py-px text-[10px] font-extrabold text-white">
+            BONUS
+          </span>
+        )}
+      </span>
+      {!modoTv && (
+        <span className="flex items-center gap-1.5">
+          <BotonTactil
+            tono="zinc"
+            onClick={() => onSumar(1)}
+            titulo="Sumar una falta de equipo"
+            className="px-3 py-2 text-xs"
+          >
+            +1 falta
+          </BotonTactil>
+          <BotonTactil
+            tono="zinc"
+            onClick={() => onSumar(-1)}
+            titulo="Corregir una falta"
+            className="px-2.5 py-2 text-xs"
+          >
+            −1
+          </BotonTactil>
+        </span>
       )}
     </div>
   );
